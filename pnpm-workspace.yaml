@@ -1,0 +1,2 @@
+# Only install releases at least 7 days old, matching npm min-release-age = 7 on this machine.
+minimumReleaseAge: 10080

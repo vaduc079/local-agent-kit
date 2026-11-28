@@ -4,14 +4,14 @@
 
 ## Development
 
-Node comes from mise (`.mise.toml`). All dependencies are pinned exactly.
+Node and pnpm come from mise (`.mise.toml`). All dependencies are pinned exactly. `pnpm-workspace.yaml` sets `minimumReleaseAge` to 7 days.
 
 ```sh
-mise exec -- npm ci            # install
-mise exec -- npm run typecheck # tsc over src, test, vitest.config.ts
-mise exec -- npm test          # unit tests (test/unit)
-mise exec -- npm run test:live # live tests (test/live); none yet
-mise exec -- npm run build     # tsc → dist/
+mise exec -- pnpm install --frozen-lockfile # install
+mise exec -- pnpm typecheck    # tsc over src, test, vitest.config.ts
+mise exec -- pnpm test         # unit tests (test/unit)
+mise exec -- pnpm test:live    # live tests (test/live); none yet
+mise exec -- pnpm build        # tsc → dist/
 mise exec -- node dist/bin.js --help
 ```
 
