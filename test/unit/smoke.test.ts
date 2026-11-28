@@ -3,8 +3,9 @@ import { Effect } from "effect"
 
 describe("test stack", () => {
   it.effect("runs an Effect", () =>
-    Effect.gen(function*() {
+    Effect.gen(function* () {
       const n = yield* Effect.succeed(1 + 1)
       expect(n).toBe(2)
-    }))
+    }),
+  )
 })

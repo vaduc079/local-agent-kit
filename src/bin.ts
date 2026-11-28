@@ -5,8 +5,4 @@ import { Command } from "effect/cli"
 
 const lak = Command.make("lak")
 
-lak.pipe(
-  Command.run({ version: "0.0.0" }),
-  Effect.provide(NodeServices.layer),
-  NodeRuntime.runMain
-)
+lak.pipe(Command.run({ version: "0.0.0" }), Effect.provide(NodeServices.layer), NodeRuntime.runMain)

@@ -11,7 +11,36 @@
     "noUncheckedSideEffectImports": true,
     "moduleDetection": "force",
     "skipLibCheck": true,
-    "noEmit": true
+    "noEmit": true,
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        "ignoreEffectSuggestionsInTscExitCode": true,
+        "ignoreEffectWarningsInTscExitCode": false,
+        "ignoreEffectErrorsInTscExitCode": false,
+        "allowedUnstableApis": [
+          "effect/cli",
+          "@effect/platform-node/NodeServices",
+          "@effect/platform-node/NodeRuntime",
+          "@effect/vitest#it"
+        ],
+        "diagnosticSeverity": {
+          "floatingEffect": "error",
+          "missingStarInYieldEffectGen": "error",
+          "missingEffectContext": "error",
+          "missingEffectError": "error",
+          "missingLayerContext": "error",
+          "layerMergeAllWithDependencies": "warning",
+          "globalDate": "warning",
+          "globalDateInEffect": "error",
+          "processEnv": "warning",
+          "processEnvInEffect": "error",
+          "unknownInEffectCatch": "warning",
+          "globalErrorInEffectFailure": "warning",
+          "globalConsoleInEffect": "warning"
+        }
+      }
+    ]
   },
   "include": ["src", "test", "vitest.config.ts"]
 }

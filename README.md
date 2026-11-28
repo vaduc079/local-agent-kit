@@ -8,7 +8,12 @@ Node and pnpm come from mise (`.mise.toml`). All dependencies are pinned exactly
 
 ```sh
 mise exec -- pnpm install --frozen-lockfile # install
-mise exec -- pnpm typecheck    # tsc over src, test, vitest.config.ts
+mise exec -- pnpm lint         # oxlint (non-type-aware)
+mise exec -- pnpm lint:fix     # oxlint --fix
+mise exec -- pnpm format       # oxfmt: write formatting
+mise exec -- pnpm format:check # oxfmt --check
+mise exec -- pnpm typecheck    # effect-tsgo tsc (tsc + Effect diagnostics) over src, test, vitest.config.ts
+mise exec -- pnpm check        # format:check, lint, typecheck, test
 mise exec -- pnpm test         # unit tests (test/unit)
 mise exec -- pnpm test:live    # live tests (test/live); none yet
 mise exec -- pnpm build        # tsc → dist/
