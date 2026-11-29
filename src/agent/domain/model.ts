@@ -1,7 +1,5 @@
 import { Duration, Effect, Schema, SchemaTransformation } from "effect"
 import { CanonicalTimestamp, Timestamp } from "../../shared/time.js"
-
-export { CanonicalTimestamp, Timestamp }
 export { Observation, RexRecord, RexSnapshot } from "../../shared/rex-wire.js"
 
 const NonEmpty = Schema.String.check(Schema.isNonEmpty())
@@ -17,8 +15,7 @@ export type BlockedKind = typeof BlockedKind.Type
 export const isBlockedKind = Schema.is(BlockedKind)
 
 /** The runtime's own id (a Rex block id such as `block:01a2…`); lak adds no prefix (§2). */
-export const AgentId = NonEmpty
-export type AgentId = typeof AgentId.Type
+const AgentId = NonEmpty
 
 export const RuntimeInfo = Schema.Struct({
   name: Schema.Literal("rex"),
@@ -28,8 +25,7 @@ export const RuntimeInfo = Schema.Struct({
 })
 export type RuntimeInfo = typeof RuntimeInfo.Type
 
-export const Hints = Schema.Array(Schema.String)
-export type Hints = typeof Hints.Type
+const Hints = Schema.Array(Schema.String)
 
 export const NewInput = Schema.Struct({
   harness: Harness,
@@ -92,7 +88,7 @@ export const TimeoutArg = Schema.String.check(Schema.isPattern(/^[1-9][0-9]{0,9}
   ),
 )
 
-export const DEFAULT_TIMEOUT = "2h"
+const DEFAULT_TIMEOUT = "2h"
 
 export const WaitInput = Schema.Struct({
   id: AgentId,

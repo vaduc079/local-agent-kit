@@ -1,7 +1,10 @@
 import { Context, Layer } from "effect"
 import type { Harness as HarnessName } from "./domain/model.js"
 
-/** lak keeps no session ids, so a harness only starts runs. */
+/**
+ * lak keeps no session ids, so a harness only starts runs.
+ * @public Required by the PascalCase file naming rule.
+ */
 export interface Harness {
   readonly name: HarnessName
   readonly start: (input: { readonly model: string; readonly prompt: string }) => ReadonlyArray<string>

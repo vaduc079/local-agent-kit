@@ -14,7 +14,7 @@ export type DetectedServices = Result.Result<
   AgentError
 >
 
-export const renderCliStep = (step: NextStep): ReadonlyArray<string> => {
+const renderCliStep = (step: NextStep): ReadonlyArray<string> => {
   if (step._tag === "Say") return [step.text]
   const command =
     step.verb === "wait"
