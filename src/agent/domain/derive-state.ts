@@ -78,7 +78,7 @@ export const deriveState = (read: RexRead): Derived => {
   return {
     state: best.state,
     state_at: best.at,
-    ...(best.state === "blocked" && typeof kind === "string" && isBlockedKind(kind) ? { kind } : {}),
+    ...(best.state === "blocked" && isBlockedKind(kind) ? { kind } : {}),
     ...(typeof app === "string" ? { app } : {}),
     ...(typeof msg === "string" ? { msg } : {}),
     root: view,

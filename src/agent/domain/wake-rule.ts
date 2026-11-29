@@ -104,9 +104,7 @@ export const wakeOnEvent = ({ event, since, sawWorking, now }: WakeOnEventInput)
       if (state === "done" && isRoot) return wakeAt("done")
       if (state === "blocked" || state === "error") {
         const kind = event.record.kind
-        return state === "blocked" && typeof kind === "string" && isBlockedKind(kind)
-          ? wakeAt("blocked", kind)
-          : wakeAt(state)
+        return state === "blocked" && isBlockedKind(kind) ? wakeAt("blocked", kind) : wakeAt(state)
       }
       return isRoot && state === "idle" && sawWorking ? wakeAt("aborted") : quiet
     }
