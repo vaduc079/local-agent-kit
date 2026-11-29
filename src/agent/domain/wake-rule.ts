@@ -1,9 +1,9 @@
 import { parseTimestamp } from "../../shared/time.js"
 import { Result } from "effect"
 import { rexState, type Derived } from "./derive-state.js"
-import type { BlockedKind, Observation, State, WaitReason } from "./model.js"
+import { isBlockedKind, type BlockedKind, type Observation, type State, type WaitReason } from "./model.js"
 
-/** A wake carries what `wait` reports: the reason, the woken state, its time, and the cursor (`since`, epoch µs). */
+/** `since` is the cursor for the next wait (epoch µs). */
 export type WakeDecision =
   | {
       readonly wake: true
@@ -29,12 +29,6 @@ export interface DecideWakeInput {
 
 const newerThan = (at: number, since: number | null): boolean => since === null || at > since
 
-/**
- * §4 snapshot rule. Wakes on `exited` / `closed`; on `done` / `blocked` / `error` when `since` is null
- * or `state_at > since` (strict); and on `aborted`: this wait saw root `working`, and now both the
- * derived state and the root record itself are `idle`. A snapshot with no root record never aborts.
- * The cursor is `max(T_req, state_at)`, `T_req` when there is no time.
- */
 export const decideWake = ({ derived, since, requestedAt, sawWorking }: DecideWakeInput): WakeDecision => {
   const cursor = Math.max(requestedAt, derived.state_at ?? requestedAt)
   const woke = (reason: WaitReason): WakeDecision => ({
@@ -53,17 +47,15 @@ export const decideWake = ({ derived, since, requestedAt, sawWorking }: DecideWa
     case "done":
     case "blocked":
     case "error":
-      return derived.state_at !== null && newerThan(derived.state_at, since) ? woke(derived.state) : { wake: false }
+      return since === null || (derived.state_at !== null && derived.state_at > since)
+        ? woke(derived.state)
+        : { wake: false }
     case "idle":
       return sawWorking && derived.root?.state === "idle" ? woke("aborted") : { wake: false }
     case "working":
       return { wake: false }
   }
 }
-
-/** A snapshot sets `sawWorking` from the root record's own state: a newer child `blocked` / `error` can mask root `working`. */
-export const sawWorkingAfterSnapshot = (prev: boolean, derived: Derived): boolean =>
-  prev || derived.root?.state === "working"
 
 type Event = Exclude<Observation, { readonly type: "snapshot" } | { readonly type: "error" }>
 
@@ -76,17 +68,9 @@ export interface WakeOnEventInput {
   readonly now: number
 }
 
-/** `sawWorking` after the event: a root `working` report sets it, in a wake or not. */
 export type EventWake = WakeDecision & { readonly sawWorking: boolean }
 
-/**
- * §4 event rule, mirroring `rex-watch.lua`'s `WAKE` table plus `since`. Each event is judged alone.
- * Root is event `id == ""`; an unknown state counts as `idle`. `done` / `blocked` / `error` (root, or a
- * child `blocked` / `error`) wake when `since` is null or `updated_at > since`; root `idle` wakes
- * `aborted` the same way once root `working` was seen; `exited` and `closed` always wake with the
- * clock as cursor. The cursor of a status wake is the record's `updated_at`. An event older than the
- * snapshot but newer than `since` still wakes. A status whose `updated_at` does not parse is quiet.
- */
+/** Each event is judged alone: a held-back event can predate the snapshot yet still be newer than `since`. */
 export const wakeOnEvent = ({ event, since, sawWorking, now }: WakeOnEventInput): EventWake => {
   switch (event.type) {
     case "exited":
@@ -120,7 +104,7 @@ export const wakeOnEvent = ({ event, since, sawWorking, now }: WakeOnEventInput)
       if (state === "done" && isRoot) return wakeAt("done")
       if (state === "blocked" || state === "error") {
         const kind = event.record.kind
-        return state === "blocked" && (kind === "permission" || kind === "question" || kind === "auth")
+        return state === "blocked" && typeof kind === "string" && isBlockedKind(kind)
           ? wakeAt("blocked", kind)
           : wakeAt(state)
       }

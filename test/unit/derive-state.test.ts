@@ -10,8 +10,11 @@ const us = (s: string): number => {
   return r.success
 }
 
-const rec = (state: string, updated_at: string, extra: Record<string, unknown> = {}): RexRecord =>
-  ({ state, updated_at, ...extra }) as RexRecord
+const rec = (state: string, updated_at: string, extra: Partial<RexRecord> = {}): RexRecord => ({
+  ...extra,
+  state,
+  updated_at,
+})
 const snap = (records: ReadonlyArray<RexRecord>, over: Partial<RexSnapshot> = {}): Derived =>
   deriveState({ records, child: { pid: 1 }, last_exit: null, ...over })
 

@@ -1,6 +1,6 @@
-import { Result, Schema } from "effect"
+import { Result } from "effect"
 import { parseTimestamp } from "../../shared/time.js"
-import { BlockedKind, type RexRecord, type RexSnapshot, type State } from "./model.js"
+import { isBlockedKind, type BlockedKind, type RexRecord, type RexSnapshot, type State } from "./model.js"
 
 /** One block's read: a `read-state.lua` snapshot, or gone (Rex `not_found` / `session_not_found`). */
 export type RexRead = RexSnapshot | { readonly gone: true }
@@ -28,9 +28,7 @@ export interface Derived {
 }
 
 const RexStates: ReadonlySet<string> = new Set(["idle", "working", "done", "blocked", "error"])
-const isBlockedKind = Schema.is(BlockedKind)
 
-/** An unknown Rex state counts as `idle` (§3). */
 export const rexState = (s: string): State => (RexStates.has(s) ? (s as State) : "idle")
 
 interface Candidate {
@@ -44,7 +42,6 @@ interface Candidate {
 /** §3 tie order at equal `updated_at`: child blocked > child error > root (any root state). */
 const rank = (c: Candidate): number => (c.isRoot ? 1 : c.state === "blocked" ? 3 : 2)
 
-/** Newest wins; then `rank`; then the lower record id, so the result never depends on input order. */
 const beats = (c: Candidate, best: Candidate): boolean =>
   c.at !== best.at ? c.at > best.at : rank(c) !== rank(best) ? rank(c) > rank(best) : c.id < best.id
 
@@ -58,7 +55,6 @@ const candidate = (record: RexRecord): Candidate | null => {
   return { id, isRoot, state, at: at.success, record }
 }
 
-/** Derive an agent's state from one read, §3 rows 1–4, first match wins. Pure; runs on snapshots only. */
 export const deriveState = (read: RexRead): Derived => {
   if ("gone" in read) return { state: "closed", state_at: null, root: null }
 
@@ -76,7 +72,6 @@ export const deriveState = (read: RexRead): Derived => {
     if (c.isRoot && (root === null || c.at > root.at)) root = c
   }
   const view = root === null ? null : { state: root.state, at: root.at }
-  // No eligible record (none at all, or only non-blocking children): idle, no time (§3 row 4).
   if (best === null) return { state: "idle", state_at: null, root: view }
 
   const { kind, app, msg } = best.record

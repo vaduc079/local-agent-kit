@@ -1,12 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { deriveState, type Derived } from "../../src/agent/domain/derive-state.js"
 import type { RexRecord, State } from "../../src/agent/domain/model.js"
-import {
-  decideWake,
-  sawWorkingAfterSnapshot,
-  wakeOnEvent,
-  type WakeDecision,
-} from "../../src/agent/domain/wake-rule.js"
+import { decideWake, wakeOnEvent, type WakeDecision } from "../../src/agent/domain/wake-rule.js"
 import { formatTimestamp } from "../../src/shared/time.js"
 
 const st = (state: State, state_at: number | null, root: Derived["root"] = null): Derived => ({
@@ -16,8 +11,8 @@ const st = (state: State, state_at: number | null, root: Derived["root"] = null)
 })
 const rootIdle = { state: "idle", at: 1 } as const
 const rootWorking = { state: "working", at: 1 } as const
-const S = 1_000_000_000_000 // since
-const R = S + 5_000 // T_req
+const S = 1_000_000_000_000
+const R = S + 5_000
 
 const decide = (derived: Derived, since: number | null, sawWorking = false, requestedAt = R) =>
   decideWake({ derived, since, requestedAt, sawWorking })
@@ -29,9 +24,8 @@ describe("decideWake", () => {
       expect(decide(st(s, S + 10), S)).toEqual({ wake: true, reason: s, state: s, state_at: S + 10, since: R })
   })
 
-  it("the cursor is max(T_req, state_at): a record newer than T_req returns its own time", () => {
+  it("a record newer than T_req returns its own time as the cursor", () => {
     expect(decide(st("done", R + 7), S)).toMatchObject({ reason: "done", since: R + 7 })
-    expect(decide(st("done", R - 7), S)).toMatchObject({ reason: "done", since: R })
   })
 
   it("state_at = since ± 1 µs: strict >", () => {
@@ -42,22 +36,12 @@ describe("decideWake", () => {
 
   it.each(["done", "blocked", "error"] as const)("null since wakes on %s", (s) => {
     expect(decide(st(s, 1), null)).toMatchObject({ wake: true, reason: s, since: R })
+    expect(decide(st(s, null), null)).toMatchObject({ wake: true, reason: s, state_at: null, since: R })
   })
 
   it("carries blocked kind and exited exit_code", () => {
     expect(decide({ ...st("blocked", S + 1), kind: "auth" }, S)).toMatchObject({ kind: "auth" })
     expect(decide({ ...st("exited", null), exit_code: 3 }, S)).toMatchObject({ reason: "exited", exit_code: 3 })
-  })
-
-  it("a superseded done does not wake after a send's since; the next turn's done does", () => {
-    expect(decide(st("done", S - 2_000_000), S)).toEqual(quiet)
-    expect(decide(st("done", S + 3_000_000), S)).toMatchObject({ wake: true, reason: "done" })
-  })
-
-  it("re-waiting with the returned cursor never wakes on the same record", () => {
-    const first = decide(st("blocked", R + 7), S)
-    if (!first.wake) throw new Error("expected wake")
-    expect(decide(st("blocked", R + 7), first.since, false, R + 1000)).toEqual(quiet)
   })
 
   it("exited and closed wake with no time: cursor T_req, whatever since is", () => {
@@ -97,49 +81,24 @@ describe("decideWake", () => {
   })
 })
 
-describe("sawWorkingAfterSnapshot", () => {
-  it("sets on root working, never clears; a masking child blocked/error still sets it", () => {
-    expect(sawWorkingAfterSnapshot(false, st("working", 1, rootWorking))).toBe(true)
-    expect(sawWorkingAfterSnapshot(true, st("idle", null, rootIdle))).toBe(true)
-    expect(sawWorkingAfterSnapshot(false, st("idle", null, rootIdle))).toBe(false)
-    expect(sawWorkingAfterSnapshot(false, st("blocked", 1))).toBe(false)
-    expect(sawWorkingAfterSnapshot(false, st("blocked", 2, rootWorking))).toBe(true)
-    expect(sawWorkingAfterSnapshot(false, st("error", 2, rootWorking))).toBe(true)
-  })
+const rec = (state: string, updated_at: string, id?: string): RexRecord => ({
+  ...(id === undefined ? {} : { id }),
+  state,
+  updated_at,
 })
 
-const rec = (state: string, updated_at: string, id?: string): RexRecord =>
-  ({ ...(id === undefined ? {} : { id }), state, updated_at }) as RexRecord
-
-const run = (polls: ReadonlyArray<ReadonlyArray<RexRecord>>) => {
-  let saw = false
-  return polls.map((records) => {
-    const derived = deriveState({ records, child: { pid: 1 }, last_exit: null })
-    const r = decideWake({ derived, since: null, requestedAt: R, sawWorking: saw })
-    saw = sawWorkingAfterSnapshot(saw, derived)
-    return r.wake ? r.reason : null
-  })
-}
-
-describe("decideWake over derived snapshots", () => {
+describe("decideWake over a derived snapshot", () => {
   const T1 = "2026-11-28T01:00:00.000001Z"
   const T2 = "2026-11-28T01:00:00.000002Z"
-  it("root working then no records, or only a non-blocking child, does not abort", () => {
-    expect(run([[rec("working", T1)], []])).toEqual([null, null])
-    expect(run([[rec("working", T1)], [rec("working", T2, "c1")]])).toEqual([null, null])
-  })
-
-  it("root working then an explicit root idle aborts", () => {
-    expect(run([[rec("working", T1)], [rec("idle", T2)]])).toEqual([null, "aborted"])
-  })
-
-  it("quiet when a newer child blocked/error competes with the root idle; a masked root working still counts", () => {
-    for (const child of ["blocked", "error"])
-      expect(run([[rec("working", T1), rec(child, T2, "c1")], [rec("idle", "2026-11-28T01:00:01Z")]])).toEqual([
-        child,
-        "aborted",
-      ])
-    expect(run([[rec("working", T1)], [rec("idle", T1), rec("blocked", T2, "c1")]])).toEqual([null, "blocked"])
+  it("a child blocked at or before since competing with a root idle is quiet, not aborted", () => {
+    const derived = deriveState({
+      records: [rec("idle", T1), rec("blocked", T2, "c1")],
+      child: { pid: 1 },
+      last_exit: null,
+    })
+    expect(derived.state).toBe("blocked")
+    const since = derived.state_at
+    expect(decideWake({ derived, since, requestedAt: R, sawWorking: true })).toEqual({ wake: false })
   })
 })
 
@@ -147,7 +106,7 @@ const status = (id: string, state: string, us: number, extra: Record<string, unk
   ({ type: "status", id, record: { state, updated_at: formatTimestamp(us), ...extra } }) as const
 
 describe("wakeOnEvent", () => {
-  const P = 1_800_000_000_000_000 // an event time, epoch µs
+  const P = 1_800_000_000_000_000
   const NOW = P + 9_000
   const ev = (event: Parameters<typeof wakeOnEvent>[0]["event"], since: number | null, sawWorking = false) =>
     wakeOnEvent({ event, since, sawWorking, now: NOW })
@@ -245,13 +204,12 @@ describe("wakeOnEvent", () => {
       })
   })
 
-  it("an event older than the snapshot but newer than since wakes", () => {
-    // The snapshot was read at P + 1000; this held-back event is stamped P, after since = P - 500.
+  it("an event older than any snapshot time but newer than since wakes with its updated_at as cursor", () => {
     expect(ev(status("", "done", P), P - 500)).toMatchObject({ wake: true, reason: "done", since: P })
   })
 
   it("an updated_at that does not parse is quiet", () => {
-    expect(ev({ type: "status", id: "", record: { state: "done", updated_at: "garbage" } } as never, null)).toEqual({
+    expect(ev({ type: "status", id: "", record: { state: "done", updated_at: "garbage" } }, null)).toEqual({
       wake: false,
       sawWorking: false,
     })

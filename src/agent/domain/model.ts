@@ -13,6 +13,7 @@ export type State = typeof State.Type
 
 export const BlockedKind = Schema.Literals(["permission", "question", "auth"])
 export type BlockedKind = typeof BlockedKind.Type
+export const isBlockedKind = Schema.is(BlockedKind)
 
 /** The runtime's own id (a Rex block id such as `block:01a2…`); lak adds no prefix (§2). */
 export const AgentId = NonEmpty
