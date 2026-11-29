@@ -14,8 +14,8 @@
     "format:check": "oxfmt --check",
     "typecheck": "effect-tsgo tsc -p tsconfig.json",
     "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test",
-    "test": "vitest run test/unit",
-    "test:live": "vitest run test/live --passWithNoTests"
+    "test": "vitest run --dir test/unit",
+    "test:live": "vitest run --dir test/live --passWithNoTests"
   },
   "dependencies": {
     "@effect/platform-node": "4.1.5",
