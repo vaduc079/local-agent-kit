@@ -130,10 +130,10 @@ describe("deriveState rows", () => {
     ).toBe("error")
     expect(
       snap([
-        rec("working", "2026-11-29T00:34:13.51543+07:00"),
-        rec("blocked", "2026-11-29T00:34:13.515431+07:00", { id: "c" }),
+        rec("working", "2026-11-29T00:34:13.515431+07:00"),
+        rec("blocked", "2026-11-29T00:34:13.51543+07:00", { id: "c" }),
       ]),
-    ).toMatchObject({ state: "blocked", state_at: us("2026-11-29T00:34:13.515431+07:00") })
+    ).toMatchObject({ state: "working", state_at: 1_795_887_253_515_431 })
   })
 
   it("root view: absent -> null; explicit idle; a root working masked by a newer child stays visible", () => {
@@ -147,7 +147,7 @@ describe("deriveState rows", () => {
   })
 
   it("row 4: no records -> idle, null state_at", () => {
-    expect(snap([])).toEqual({ state: "idle", state_at: null, root: null })
+    expect(snap([], { child: null })).toEqual({ state: "idle", state_at: null, root: null })
   })
 
   it("row 4: records present but none eligible -> idle, null state_at", () => {

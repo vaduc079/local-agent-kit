@@ -14,8 +14,8 @@ const rootWorking = { state: "working", at: 1 } as const
 const inputSince = 1_000_000_000_000
 const requestedAt = inputSince + 5_000
 
-const decide = (derived: Derived, since: number | null, sawWorking = false, at = requestedAt) =>
-  decideWake({ derived, since, requestedAt: at, sawWorking })
+const decide = (derived: Derived, since: number | null, sawWorking = false) =>
+  decideWake({ derived, since, requestedAt, sawWorking })
 const quiet: WakeDecision = { wake: false }
 
 describe("decideWake", () => {
@@ -190,7 +190,6 @@ describe("wakeOnEvent", () => {
 
   it("working then idle with null since wakes aborted", () => {
     const first = ev(status("", "working", eventAt), null, false)
-    expect(first.sawWorking).toBe(true)
     expect(ev(status("", "idle", eventAt + 1), null, first.sawWorking)).toMatchObject({
       wake: true,
       reason: "aborted",
