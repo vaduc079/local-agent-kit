@@ -16,6 +16,7 @@ const GONE = { gone: true } as const
 const NOW_MS = Date.parse("2026-11-28T01:15:02.120Z")
 const NOW = "2026-11-28T01:15:02.120000Z"
 const EARLIER = "2026-11-28T01:10:00.000000Z"
+const AFTER_FIRST_READ = "2026-11-28T01:15:07.120000Z"
 
 const snapshot = (...records: RexSnapshot["records"]): RexRead => ({
   records,
@@ -114,11 +115,11 @@ describe("new", () => {
 })
 
 describe("send", () => {
-  it.effect("types, re-reads, presses Enter, and returns the clock read before typing", () =>
+  it.effect("types, re-reads, presses Enter, and returns the clock read after the state check, before typing", () =>
     withAgents(
       { locate: [AT], read: [WORKING, WORKING], typeText: [undefined], pressEnter: [undefined] },
       (agents) => agents.send({ id: "block:B", message: "-n hi" }),
-      ["typeText"],
+      ["read", "typeText"],
     ).pipe(
       Effect.map(({ result, calls }) => {
         expect(calls).toEqual([
@@ -128,8 +129,8 @@ describe("send", () => {
           { method: "read", args: [AT] },
           { method: "pressEnter", args: [AT] },
         ])
-        expect(result).toMatchObject({ id: "block:B", since: NOW })
-        expect(result.next).toMatchObject([{ _tag: "Run", verb: "wait", id: "block:B", since: NOW }])
+        expect(result).toMatchObject({ id: "block:B", since: AFTER_FIRST_READ })
+        expect(result.next).toMatchObject([{ _tag: "Run", verb: "wait", id: "block:B", since: AFTER_FIRST_READ }])
       }),
     ),
   )
@@ -143,8 +144,6 @@ describe("send", () => {
         script: { locate: [AT], read: [agentError({ code: "NOT_FOUND" }, "rex exit 3")] },
         code: "NOT_FOUND",
       },
-      { name: "blocked", script: { locate: [AT], read: [BLOCKED] }, code: "BLOCKED" },
-      { name: "exited", script: { locate: [AT], read: [EXITED] }, code: "NOT_LIVE" },
     ] as const)("$name → $code", ({ script, code }) =>
       withAgents(script, (agents) => Effect.flip(agents.send({ id: "block:B", message: "hi" }))).pipe(
         Effect.map(({ result, methods }) => {
@@ -155,24 +154,32 @@ describe("send", () => {
       ),
     )
 
-    it.effect("BLOCKED points to a wait from the blocked record's time", () =>
+    it.effect("blocked → BLOCKED, pointing to a wait from the blocked record's time", () =>
       withAgents({ locate: [AT], read: [BLOCKED] }, (agents) =>
         Effect.flip(agents.send({ id: "block:B", message: "hi" })),
       ).pipe(
-        Effect.map(({ result }) =>
+        Effect.map(({ result, methods }) => {
+          expect(result.code).toBe("BLOCKED")
           expect(result.next).toMatchObject([
             { _tag: "Say" },
             { _tag: "Run", verb: "wait", id: "block:B", since: EARLIER },
-          ]),
-        ),
+          ])
+          expect(methods).not.toContain("typeText")
+          expect(methods).not.toContain("pressEnter")
+        }),
       ),
     )
 
-    it.effect("NOT_LIVE points to close", () =>
+    it.effect("exited → NOT_LIVE, pointing to close", () =>
       withAgents({ locate: [AT], read: [EXITED] }, (agents) =>
         Effect.flip(agents.send({ id: "block:B", message: "hi" })),
       ).pipe(
-        Effect.map(({ result }) => expect(result.next).toMatchObject([{ _tag: "Run", verb: "close", id: "block:B" }])),
+        Effect.map(({ result, methods }) => {
+          expect(result.code).toBe("NOT_LIVE")
+          expect(result.next).toMatchObject([{ _tag: "Run", verb: "close", id: "block:B" }])
+          expect(methods).not.toContain("typeText")
+          expect(methods).not.toContain("pressEnter")
+        }),
       ),
     )
   })
@@ -216,6 +223,7 @@ describe("send", () => {
         expect(result.message).toContain("could not be confirmed")
         expect(result.message).not.toContain("not submitted")
         expect(result.message).toContain("rex send failed")
+        expect(result.next).toMatchObject([{ _tag: "Say" }, { _tag: "Run", verb: "inspect", id: "block:B" }])
         expect(methods).toContain("pressEnter")
       }),
     ),
@@ -291,7 +299,7 @@ describe("inspect", () => {
 })
 
 describe("close", () => {
-  it.effect("closes by id alone, succeeds on a missing block, and has no next steps", () =>
+  it.effect("closes by id alone and has no next steps", () =>
     withAgents({ close: [undefined] }, (agents) => agents.close({ id: "block:B" })).pipe(
       Effect.map(({ result, calls }) => {
         expect(calls).toEqual([{ method: "close", args: ["block:B"] }])

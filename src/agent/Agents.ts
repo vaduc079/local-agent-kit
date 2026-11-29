@@ -122,7 +122,7 @@ export const agentsLayer: Layer.Layer<Agents, never, Runtime | Harnesses> = Laye
             ...(d.app === undefined ? {} : { app: d.app }),
             ...(d.msg === undefined ? {} : { msg: d.msg }),
           }
-          return { ...out, next: nextSteps({ _tag: "Inspect", ...out, id, readAt }) }
+          return { ...out, next: nextSteps({ _tag: "Inspect", ...out, readAt }) }
         }),
 
       close: ({ id }) => Effect.map(runtime.close(id), () => ({ id, next: nextSteps({ _tag: "Close" }) })),
