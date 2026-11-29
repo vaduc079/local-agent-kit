@@ -1,0 +1,27 @@
+{
+  "block:01a22338-32a2-793f-85da-2b511b1ac972": {
+    "records": [
+      {
+        "app": "probe",
+        "effective_app": "probe",
+        "owner": {
+          "name": "bash",
+          "pid": 29189
+        },
+        "state": "working",
+        "updated_at": "2026-11-29T00:33:35.316289+07:00"
+      }
+    ],
+    "child": {
+      "argv0": "sh",
+      "cwd": "/work/repo",
+      "invoked_path": "/bin/bash",
+      "name": "bash",
+      "path": "/bin/bash",
+      "pid": 29189,
+      "user": "user",
+      "user_id": 504
+    },
+    "last_exit": null
+  }
+}
