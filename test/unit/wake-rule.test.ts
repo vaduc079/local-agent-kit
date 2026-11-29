@@ -9,13 +9,14 @@ const st = (state: State, state_at: number | null, root: Derived["root"] = null)
   state_at,
   root,
 })
-const rootIdle = { state: "idle", at: 1 } as const
-const rootWorking = { state: "working", at: 1 } as const
 const inputSince = 1_000_000_000_000
 const requestedAt = inputSince + 5_000
+const workingAt = inputSince - 2_000
+const rootIdle = { state: "idle", at: workingAt + 1 } as const
+const rootWorking = { state: "working", at: workingAt } as const
 
-const decide = (derived: Derived, since: number | null, sawWorking = false) =>
-  decideWake({ derived, since, requestedAt, sawWorking })
+const decide = (derived: Derived, since: number | null, seen: number | null = null) =>
+  decideWake({ derived, since, requestedAt, workingAt: seen })
 const quiet: WakeDecision = { wake: false }
 
 describe("decideWake", () => {
@@ -66,33 +67,41 @@ describe("decideWake", () => {
   })
 
   it("startup idle (no working seen) is quiet", () => {
-    expect(decide(st("idle", null, rootIdle), inputSince, false)).toEqual(quiet)
-    expect(decide(st("idle", 5, rootIdle), null, false)).toEqual(quiet)
+    expect(decide(st("idle", null, rootIdle), inputSince, null)).toEqual(quiet)
+    expect(decide(st("idle", 5, rootIdle), null, null)).toEqual(quiet)
   })
 
   it("aborted needs derived idle and root idle after working; the cursor is max(T_req, state_at)", () => {
-    expect(decide(st("idle", null, rootIdle), inputSince, true)).toEqual({
+    expect(decide(st("idle", null, rootIdle), inputSince, workingAt)).toEqual({
       wake: true,
       reason: "aborted",
       state: "idle",
       state_at: null,
       since: requestedAt,
     })
-    expect(decide(st("idle", requestedAt + 3, rootIdle), inputSince, true)).toMatchObject({
+    expect(decide(st("idle", requestedAt + 3, rootIdle), inputSince, workingAt)).toMatchObject({
       reason: "aborted",
       state_at: requestedAt + 3,
       since: requestedAt + 3,
     })
   })
 
+  it("a root idle at or before workingAt is quiet; one µs after wakes aborted", () => {
+    expect(decide(st("idle", null, { state: "idle", at: workingAt - 1 }), inputSince, workingAt)).toEqual(quiet)
+    expect(decide(st("idle", null, { state: "idle", at: workingAt }), inputSince, workingAt)).toEqual(quiet)
+    expect(decide(st("idle", null, { state: "idle", at: workingAt + 1 }), inputSince, workingAt)).toMatchObject({
+      reason: "aborted",
+    })
+  })
+
   it("idle with no root record never aborts, nor with a root that is not idle", () => {
-    expect(decide(st("idle", null, null), inputSince, true)).toEqual(quiet)
-    expect(decide(st("idle", null, rootWorking), inputSince, true)).toEqual(quiet)
+    expect(decide(st("idle", null, null), inputSince, workingAt)).toEqual(quiet)
+    expect(decide(st("idle", null, rootWorking), inputSince, workingAt)).toEqual(quiet)
   })
 
   it("working never wakes", () => {
-    expect(decide(st("working", inputSince + 10, rootWorking), inputSince, true)).toEqual(quiet)
-    expect(decide(st("working", inputSince + 10, rootWorking), null, false)).toEqual(quiet)
+    expect(decide(st("working", inputSince + 10, rootWorking), inputSince, workingAt)).toEqual(quiet)
+    expect(decide(st("working", inputSince + 10, rootWorking), null, null)).toEqual(quiet)
   })
 })
 
@@ -101,6 +110,9 @@ const rec = (state: string, updated_at: string, id?: string): RexRecord => ({
   state,
   updated_at,
 })
+
+const snapshot = (idleAt: number) =>
+  deriveState({ records: [rec("idle", formatTimestamp(idleAt))], child: { pid: 1 }, last_exit: null })
 
 describe("decideWake over a derived snapshot", () => {
   const childAt = 1_800_000_000_000_000
@@ -111,7 +123,17 @@ describe("decideWake over a derived snapshot", () => {
       last_exit: null,
     })
     expect(derived.state).toBe("blocked")
-    expect(decideWake({ derived, since: childAt, requestedAt, sawWorking: true })).toEqual({ wake: false })
+    expect(decideWake({ derived, since: childAt, requestedAt, workingAt })).toEqual({ wake: false })
+  })
+
+  it("a snapshot root idle at or before workingAt is quiet; after it wakes aborted", () => {
+    expect(decideWake({ derived: snapshot(childAt), since: null, requestedAt, workingAt: childAt })).toEqual({
+      wake: false,
+    })
+    expect(decideWake({ derived: snapshot(childAt + 1), since: null, requestedAt, workingAt: childAt })).toMatchObject({
+      wake: true,
+      reason: "aborted",
+    })
   })
 })
 
@@ -121,8 +143,8 @@ const status = (id: string, state: string, us: number, extra: Record<string, unk
 describe("wakeOnEvent", () => {
   const eventAt = 1_800_000_000_000_000
   const NOW = eventAt + 9_000
-  const ev = (event: Parameters<typeof wakeOnEvent>[0]["event"], since: number | null, sawWorking = false) =>
-    wakeOnEvent({ event, since, sawWorking, now: NOW })
+  const ev = (event: Parameters<typeof wakeOnEvent>[0]["event"], since: number | null, seen: number | null = null) =>
+    wakeOnEvent({ event, since, workingAt: seen, now: NOW })
 
   it.each(["done", "blocked", "error"] as const)(
     "root %s wakes when since is null or updated_at > since; cursor updated_at",
@@ -133,11 +155,11 @@ describe("wakeOnEvent", () => {
         state: s,
         state_at: eventAt,
         since: eventAt,
-        sawWorking: false,
+        workingAt: null,
       })
       expect(ev(status("", s, eventAt), eventAt - 1)).toMatchObject({ wake: true, reason: s, since: eventAt })
-      expect(ev(status("", s, eventAt), eventAt)).toEqual({ wake: false, sawWorking: false })
-      expect(ev(status("", s, eventAt), eventAt + 1)).toEqual({ wake: false, sawWorking: false })
+      expect(ev(status("", s, eventAt), eventAt)).toEqual({ wake: false, workingAt: null })
+      expect(ev(status("", s, eventAt), eventAt + 1)).toEqual({ wake: false, workingAt: null })
     },
   )
 
@@ -158,39 +180,56 @@ describe("wakeOnEvent", () => {
     expect(ev(status("c1", s, eventAt), eventAt)).toMatchObject({ wake: false })
   })
 
-  it("a child working, done, idle or unknown state is quiet and never sets sawWorking", () => {
+  const workedAt = eventAt - 1_000
+
+  it("a child working, done, idle or unknown state is quiet and leaves workingAt unchanged", () => {
     for (const s of ["working", "done", "idle", "sleeping"])
-      expect(ev(status("c1", s, eventAt), null, false)).toEqual({ wake: false, sawWorking: false })
-    expect(ev(status("c1", "idle", eventAt), eventAt - 1, true)).toEqual({ wake: false, sawWorking: true })
+      expect(ev(status("c1", s, eventAt), null, null)).toEqual({ wake: false, workingAt: null })
+    expect(ev(status("c1", "idle", eventAt), eventAt - 1, workedAt)).toEqual({ wake: false, workingAt: workedAt })
+    expect(ev(status("c1", "working", eventAt), null, workedAt)).toEqual({ wake: false, workingAt: workedAt })
   })
 
-  it("root idle without sawWorking is quiet (startup idle)", () => {
-    expect(ev(status("", "idle", eventAt), null, false)).toEqual({ wake: false, sawWorking: false })
-    expect(ev(status("", "sleeping", eventAt), null, false)).toEqual({ wake: false, sawWorking: false })
+  it("root idle without workingAt is quiet (startup idle)", () => {
+    expect(ev(status("", "idle", eventAt), null, null)).toEqual({ wake: false, workingAt: null })
+    expect(ev(status("", "sleeping", eventAt), null, null)).toEqual({ wake: false, workingAt: null })
   })
 
-  it("root idle after sawWorking wakes aborted when since is null or updated_at > since; cursor updated_at", () => {
-    expect(ev(status("", "idle", eventAt), null, true)).toEqual({
+  it("root idle newer than workingAt wakes aborted when since is null or updated_at > since; cursor updated_at", () => {
+    expect(ev(status("", "idle", eventAt), null, workedAt)).toEqual({
       wake: true,
       reason: "aborted",
       state: "idle",
       state_at: eventAt,
       since: eventAt,
-      sawWorking: true,
+      workingAt: workedAt,
     })
-    expect(ev(status("", "idle", eventAt), eventAt - 1, true)).toMatchObject({ wake: true, reason: "aborted" })
-    expect(ev(status("", "idle", eventAt), eventAt, true)).toEqual({ wake: false, sawWorking: true })
-    expect(ev(status("", "sleeping", eventAt), null, true)).toMatchObject({ reason: "aborted" })
+    expect(ev(status("", "idle", eventAt), eventAt - 1, workedAt)).toMatchObject({ wake: true, reason: "aborted" })
+    expect(ev(status("", "idle", eventAt), eventAt, workedAt)).toEqual({ wake: false, workingAt: workedAt })
+    expect(ev(status("", "sleeping", eventAt), null, workedAt)).toMatchObject({ reason: "aborted" })
   })
 
-  it("root working never wakes and sets sawWorking, whatever since is", () => {
-    expect(ev(status("", "working", eventAt), null, false)).toEqual({ wake: false, sawWorking: true })
-    expect(ev(status("", "working", eventAt - 5), eventAt, false)).toEqual({ wake: false, sawWorking: true })
+  it("a held-back root idle at or before workingAt but newer than since is quiet; one µs after wakes", () => {
+    expect(ev(status("", "idle", workedAt - 1), workedAt - 500, workedAt)).toEqual({ wake: false, workingAt: workedAt })
+    expect(ev(status("", "idle", workedAt), workedAt - 500, workedAt)).toEqual({ wake: false, workingAt: workedAt })
+    expect(ev(status("", "idle", workedAt + 1), workedAt - 500, workedAt)).toMatchObject({
+      wake: true,
+      reason: "aborted",
+    })
+  })
+
+  it("root working never wakes and sets workingAt to its updated_at, whatever since is", () => {
+    expect(ev(status("", "working", eventAt), null, null)).toEqual({ wake: false, workingAt: eventAt })
+    expect(ev(status("", "working", eventAt - 5), eventAt, null)).toEqual({ wake: false, workingAt: eventAt - 5 })
+  })
+
+  it("a root working older than workingAt leaves it unchanged; a newer one raises it", () => {
+    expect(ev(status("", "working", workedAt - 1), null, workedAt)).toEqual({ wake: false, workingAt: workedAt })
+    expect(ev(status("", "working", workedAt + 1), null, workedAt)).toEqual({ wake: false, workingAt: workedAt + 1 })
   })
 
   it("working then idle with null since wakes aborted", () => {
-    const first = ev(status("", "working", eventAt), null, false)
-    expect(ev(status("", "idle", eventAt + 1), null, first.sawWorking)).toMatchObject({
+    const first = ev(status("", "working", eventAt), null, null)
+    expect(ev(status("", "idle", eventAt + 1), null, first.workingAt)).toMatchObject({
       wake: true,
       reason: "aborted",
       since: eventAt + 1,
@@ -206,20 +245,20 @@ describe("wakeOnEvent", () => {
         state_at: null,
         exit_code: 2,
         since: NOW,
-        sawWorking: false,
+        workingAt: null,
       })
     expect(ev({ type: "exited", exit_code: null }, null)).not.toHaveProperty("exit_code")
   })
 
   it("closed always wakes: no time, cursor is the clock", () => {
     for (const since of [null, eventAt, NOW + 1])
-      expect(ev({ type: "closed" }, since, true)).toEqual({
+      expect(ev({ type: "closed" }, since, workedAt)).toEqual({
         wake: true,
         reason: "closed",
         state: "closed",
         state_at: null,
         since: NOW,
-        sawWorking: true,
+        workingAt: workedAt,
       })
   })
 
@@ -227,11 +266,12 @@ describe("wakeOnEvent", () => {
     expect(ev(status("", "done", eventAt), eventAt - 500)).toMatchObject({ wake: true, reason: "done", since: eventAt })
   })
 
-  it("an updated_at that does not parse is quiet", () => {
-    expect(ev({ type: "status", id: "", record: { state: "done", updated_at: "garbage" } }, null)).toEqual({
-      wake: false,
-      sawWorking: false,
-    })
+  it("an updated_at that does not parse is quiet and leaves workingAt unchanged", () => {
+    for (const state of ["done", "working", "idle"])
+      expect(ev({ type: "status", id: "", record: { state, updated_at: "garbage" } }, null, workedAt)).toEqual({
+        wake: false,
+        workingAt: workedAt,
+      })
   })
 
   it("compares instants across UTC offsets", () => {
@@ -241,7 +281,7 @@ describe("wakeOnEvent", () => {
       record: { state: "done", updated_at: "2026-11-28T08:00:00.5+07:00" },
     } as const
     const half = Date.UTC(2026, 10, 28, 1, 0, 0, 500) * 1000
-    expect(ev(event, half)).toEqual({ wake: false, sawWorking: false })
+    expect(ev(event, half)).toEqual({ wake: false, workingAt: null })
     expect(ev(event, half - 1)).toMatchObject({ wake: true, since: half })
   })
 })
