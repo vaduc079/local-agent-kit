@@ -23,11 +23,11 @@ export interface DecideWakeInput {
   readonly since: number | null
   /** `T_req`: the clock read (epoch µs) before the `rex do` that produced this snapshot. */
   readonly requestedAt: number
-  /** True when this `wait` saw root `working` earlier (a snapshot or an event). */
-  readonly sawWorking: boolean
+  /** Newest root `working` time (epoch µs) this `wait` has seen, null when none. */
+  readonly workingAt: number | null
 }
 
-export const decideWake = ({ derived, since, requestedAt, sawWorking }: DecideWakeInput): WakeDecision => {
+export const decideWake = ({ derived, since, requestedAt, workingAt }: DecideWakeInput): WakeDecision => {
   const cursor = Math.max(requestedAt, derived.state_at ?? requestedAt)
   const woke = (reason: WaitReason): WakeDecision => ({
     wake: true,
@@ -49,7 +49,9 @@ export const decideWake = ({ derived, since, requestedAt, sawWorking }: DecideWa
         ? woke(derived.state)
         : { wake: false }
     case "idle":
-      return sawWorking && derived.root?.state === "idle" ? woke("aborted") : { wake: false }
+      return workingAt !== null && derived.root?.state === "idle" && derived.root.at > workingAt
+        ? woke("aborted")
+        : { wake: false }
     case "working":
       return { wake: false }
   }
@@ -60,16 +62,16 @@ type Event = Exclude<Observation, { readonly type: "snapshot" } | { readonly typ
 export interface WakeOnEventInput {
   readonly event: Event
   readonly since: number | null
-  /** Whether this wait saw root `working` before this event. */
-  readonly sawWorking: boolean
+  /** Newest root `working` time (epoch µs) this wait saw before this event, null when none. */
+  readonly workingAt: number | null
   /** The clock (epoch µs), the cursor for `exited` and `closed`. */
   readonly now: number
 }
 
-export type EventWake = WakeDecision & { readonly sawWorking: boolean }
+export type EventWake = WakeDecision & { readonly workingAt: number | null }
 
 /** Each event is judged alone: a held-back event can predate the snapshot yet still be newer than `since`. */
-export const wakeOnEvent = ({ event, since, sawWorking, now }: WakeOnEventInput): EventWake => {
+export const wakeOnEvent = ({ event, since, workingAt, now }: WakeOnEventInput): EventWake => {
   switch (event.type) {
     case "exited":
       return {
@@ -79,17 +81,19 @@ export const wakeOnEvent = ({ event, since, sawWorking, now }: WakeOnEventInput)
         state_at: null,
         ...(typeof event.exit_code === "number" ? { exit_code: event.exit_code } : {}),
         since: now,
-        sawWorking,
+        workingAt,
       }
     case "closed":
-      return { wake: true, reason: "closed", state: "closed", state_at: null, since: now, sawWorking }
+      return { wake: true, reason: "closed", state: "closed", state_at: null, since: now, workingAt }
     case "status": {
       const isRoot = event.id === ""
       const state = rexState(event.record.state)
-      const saw = sawWorking || (isRoot && state === "working")
-      const quiet = { wake: false, sawWorking: saw } as const
       const at = parseTimestamp(event.record.updated_at)
-      if (Result.isFailure(at) || (since !== null && at.success <= since)) return quiet
+      if (Result.isFailure(at)) return { wake: false, workingAt }
+      if (isRoot && state === "working")
+        return { wake: false, workingAt: Math.max(workingAt ?? at.success, at.success) }
+      const quiet = { wake: false, workingAt } as const
+      if (since !== null && at.success <= since) return quiet
       const wakeAt = (reason: WaitReason, kind?: BlockedKind): EventWake => ({
         wake: true,
         reason,
@@ -97,14 +101,14 @@ export const wakeOnEvent = ({ event, since, sawWorking, now }: WakeOnEventInput)
         state_at: at.success,
         ...(kind === undefined ? {} : { kind }),
         since: at.success,
-        sawWorking: saw,
+        workingAt,
       })
       if (state === "done" && isRoot) return wakeAt("done")
       if (state === "blocked" || state === "error") {
         const kind = event.record.kind
         return state === "blocked" && isBlockedKind(kind) ? wakeAt("blocked", kind) : wakeAt(state)
       }
-      return isRoot && state === "idle" && sawWorking ? wakeAt("aborted") : quiet
+      return isRoot && state === "idle" && workingAt !== null && at.success > workingAt ? wakeAt("aborted") : quiet
     }
   }
 }
