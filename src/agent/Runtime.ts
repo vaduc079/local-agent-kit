@@ -25,7 +25,10 @@ export interface RuntimeShape {
   readonly launch: (input: LaunchInput) => Effect.Effect<RuntimeInfo, AgentError>
   /** One snapshot. A missing block fails `NOT_FOUND` when the runtime says so mid-call, else reads `gone`. */
   readonly read: (at: RuntimeInfo) => Effect.Effect<RexRead, AgentError>
-  /** Snapshot first, then one observation per report. Closing the stream's scope stops the watch. */
+  /**
+   * A snapshot first when the initial read succeeds (else a `closed` or `error` line), then one
+   * observation per report. Closing the stream's scope stops the watch.
+   */
   readonly watch: (at: RuntimeInfo) => Stream.Stream<Observation, AgentError>
   readonly typeText: (at: RuntimeInfo, text: string) => Effect.Effect<void, AgentError>
   readonly pressEnter: (at: RuntimeInfo) => Effect.Effect<void, AgentError>

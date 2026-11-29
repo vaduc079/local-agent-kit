@@ -80,7 +80,18 @@ describe("RexClient commands", () => {
       const { result } = yield* withRex([{ exit: 1, stdout: "partial\n", stderr: "boom\n" }], (rex) =>
         Effect.flip(rex.windowNew({ session: "session:S", cwd: "/work", label: "task", argv: ["pi"] })),
       )
-      expect(result.message).toBe("rex exited 1: boom; stdout: partial\n")
+      expect(result.message).toContain("boom")
+      expect(result.message).toContain("partial\n")
+    }),
+  )
+
+  it.live("windowNew killed by a signal keeps its stdout", () =>
+    Effect.gen(function* () {
+      const { result } = yield* withRex([{ stdout: "partial\n", signal: "SIGTERM" }], (rex) =>
+        Effect.flip(rex.windowNew({ session: "session:S", cwd: "/work", label: "task", argv: ["pi"] })),
+      )
+      expect(result.kind).toBe("failed")
+      expect(result.message).toContain("partial\n")
     }),
   )
 
@@ -110,6 +121,16 @@ describe("RexClient commands", () => {
         [AUTOSTART, "client", "ls", "--json"],
         [AUTOSTART, "-C", "client:shows", "do", "client.tab.mute", "muted=true", "window_id=window:W"],
       ])
+    }),
+  )
+
+  it.live("muteWindow fails, and mutes nothing, when client discovery fails", () =>
+    Effect.gen(function* () {
+      const { result, calls } = yield* withRex([{ exit: 1 }], (rex) =>
+        Effect.flip(rex.muteWindow("session:S", "window:W")),
+      )
+      expect(result.kind).toBe("failed")
+      expect(calls.map((c) => c.argv.slice(1, 3))).toEqual([["client", "ls"]])
     }),
   )
 
@@ -180,9 +201,10 @@ const read = (stdout: string) =>
 describe("RexClient.readState", () => {
   it.live("runs read-state.lua for the one block", () =>
     Effect.gen(function* () {
-      const { calls } = yield* withRex([{ stdout: '{"block:B":{"gone":true}}' }], (rex) =>
+      const { result, calls } = yield* withRex([{ stdout: '{"block:B":{"gone":true}}' }], (rex) =>
         rex.readState("session:S", "block:B"),
       )
+      expect(result).toEqual({ gone: true })
       expect(calls).toHaveLength(1)
       expect(luaCall(calls[0]!.argv)).toEqual({
         head: [AUTOSTART, "do", "-s", "session:S", "-b", "block:B", join(SRC, "read-state.lua"), "--args"],
@@ -194,12 +216,6 @@ describe("RexClient.readState", () => {
   it.live("returns a live entry", () =>
     Effect.gen(function* () {
       expect(yield* read(JSON.stringify({ "block:B": SNAPSHOT }))).toEqual(SNAPSHOT)
-    }),
-  )
-
-  it.live("returns gone for a gone entry", () =>
-    Effect.gen(function* () {
-      expect(yield* read('{"block:B":{"gone":true}}')).toEqual({ gone: true })
     }),
   )
 

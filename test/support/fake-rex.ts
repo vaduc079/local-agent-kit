@@ -9,6 +9,7 @@ export interface FakeResponse {
   readonly exit?: number
   /** Print, then stay open until killed. */
   readonly hang?: boolean
+  readonly signal?: NodeJS.Signals
 }
 
 export interface FakeRex {

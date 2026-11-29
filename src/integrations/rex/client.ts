@@ -1,4 +1,4 @@
-import { Context, Data, Effect, Fiber, Layer, Schema, Stream } from "effect"
+import { Context, Data, Effect, Fiber, Layer, Result, Schema, Stream } from "effect"
 import { ChildProcess } from "effect/process"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import { Observation, RexSnapshot } from "../../shared/rex-wire.js"
@@ -47,10 +47,13 @@ const PASTE_END = "\u001b[201~"
 
 const failed = (message: string): RexError => new RexError({ kind: "failed", message })
 
+const withStdout = (message: string, stdout: string): string =>
+  stdout === "" ? message : `${message}; stdout: ${stdout}`
+
 const exitError = (code: number, stderr: string, stdout = ""): RexError =>
   new RexError({
     kind: code === 3 ? "not_found" : code === 4 ? "unavailable" : "failed",
-    message: `rex exited ${code}: ${stderr.trim()}${stdout === "" ? "" : `; stdout: ${stdout}`}`,
+    message: withStdout(`rex exited ${code}: ${stderr.trim()}`, stdout),
   })
 
 const BlockInspect = Schema.Struct({
@@ -97,13 +100,13 @@ export const rexClientLayer: Layer.Layer<RexClient, never, ChildProcessSpawner> 
       Effect.scoped(
         Effect.gen(function* () {
           const handle = yield* spawner.spawn(command(args, stdin))
-          const [stdout, stderr, code] = yield* Effect.all(
-            [text(handle.stdout), text(handle.stderr), handle.exitCode],
-            {
-              concurrency: "unbounded",
-            },
+          // A signal fails `exitCode`; keep it as a value so stdout still reaches the error.
+          const [stdout, stderr, exit] = yield* Effect.all(
+            [text(handle.stdout), text(handle.stderr), Effect.result(handle.exitCode)],
+            { concurrency: "unbounded" },
           )
-          return code === 0 ? stdout : yield* exitError(code, stderr, stdout)
+          if (Result.isFailure(exit)) return yield* failed(withStdout(exit.failure.message, stdout))
+          return exit.success === 0 ? stdout : yield* exitError(exit.success, stderr, stdout)
         }),
       ).pipe(Effect.mapError((e) => (e._tag === "RexError" ? e : failed(e.message))))
 
