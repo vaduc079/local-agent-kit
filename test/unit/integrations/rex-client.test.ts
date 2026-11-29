@@ -87,11 +87,12 @@ describe("RexClient commands", () => {
 
   it.live("windowNew killed by a signal keeps its stdout", () =>
     Effect.gen(function* () {
-      const { result } = yield* withRex([{ stdout: "partial\n", signal: "SIGTERM" }], (rex) =>
+      const stdout = `${JSON.stringify({ window_id: "window:W", block_ids: ["block:B"] })}\n`
+      const { result } = yield* withRex([{ stdout, signal: "SIGTERM" }], (rex) =>
         Effect.flip(rex.windowNew({ session: "session:S", cwd: "/work", label: "task", argv: ["pi"] })),
       )
       expect(result.kind).toBe("failed")
-      expect(result.message).toContain("partial\n")
+      expect(result.message).toContain(stdout)
     }),
   )
 
