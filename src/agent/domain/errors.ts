@@ -15,8 +15,7 @@ export const ERROR_CODES = [
 export type ErrorCode = (typeof ERROR_CODES)[number]
 export const ErrorCode = Schema.Literals(ERROR_CODES)
 
-/** Total by type: a missing or unknown key fails `tsc` (§5 error table). */
-export const CLI_EXIT: { readonly [C in ErrorCode]: number } = {
+const CLI_EXIT: { readonly [C in ErrorCode]: number } = {
   INVALID_ARGUMENT: 2,
   NOT_FOUND: 1,
   BLOCKED: 1,
@@ -26,8 +25,6 @@ export const CLI_EXIT: { readonly [C in ErrorCode]: number } = {
   RUNTIME_UNAVAILABLE: 4,
   RUNTIME_ERROR: 1,
 }
-
-export const cliExit = (code: ErrorCode): number => CLI_EXIT[code]
 
 /** Error payload: `{code, message, hints}`. `hints` is `[]` when there is none. */
 export const ErrorPayload = Schema.Struct({
@@ -44,14 +41,12 @@ export class AgentError extends Data.TaggedError("AgentError")<{
   readonly next: ReadonlyArray<NextStep>
 }> {
   get exit(): number {
-    return cliExit(this.code)
+    return CLI_EXIT[this.code]
   }
-  /** The wire payload, with `next` rendered by the entry point's renderer. */
-  payload(render: (step: NextStep) => string): ErrorPayload {
-    return { code: this.code, message: this.message, hints: this.next.map(render) }
+  payload(render: (step: NextStep) => ReadonlyArray<string>): ErrorPayload {
+    return { code: this.code, message: this.message, hints: this.next.flatMap(render) }
   }
 }
 
-/** Build the error from its outcome: the core computes `next` once, here. */
 export const agentError = (outcome: ErrorOutcome, message: string): AgentError =>
   new AgentError({ code: outcome.code, message, next: nextSteps({ _tag: "Error", error: outcome }) })

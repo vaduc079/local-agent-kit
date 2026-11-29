@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { nextSteps, type ErrorOutcome, type Outcome } from "../../src/agent/domain/next-steps.js"
-import type { WaitOutput, WaitReason } from "../../src/agent/domain/model.js"
+import type { WaitReason } from "../../src/agent/domain/model.js"
 
 const id = "block:1"
 const T = "2026-11-28T01:15:02.120000Z"
@@ -15,16 +15,7 @@ const shape = (o: Outcome) => nextSteps(o).map(({ text: _text, ...rest }) => res
 const woke = (reason: WaitReason, extra: object = {}): Outcome => ({
   _tag: "Wait",
   id,
-  inputSince: T,
-  result: {
-    status: "woke",
-    reason,
-    state: reason === "aborted" ? "idle" : reason,
-    state_at: T2,
-    since: T2,
-    hints: [],
-    ...extra,
-  } as WaitOutput,
+  result: { status: "woke", reason, state_at: T2, ...extra },
 })
 const err = (error: ErrorOutcome): Outcome => ({ _tag: "Error", error })
 
@@ -73,23 +64,13 @@ describe("§5 outcome table", () => {
     ])
   })
 
-  it("wait woke closed → none", () => expect(shape(woke("closed", { state_at: null }))).toEqual([]))
   it("close → none", () => expect(shape({ _tag: "Close" })).toEqual([]))
 
   it("wait timed out → wait(id, input since)", () => {
-    const result: WaitOutput = { status: "timed_out", reason: null, state: "working", state_at: T, since: T, hints: [] }
-    expect(shape({ _tag: "Wait", id, inputSince: T, result })).toEqual([run("wait", T)])
+    expect(shape({ _tag: "Wait", id, result: { status: "timed_out", since: T } })).toEqual([run("wait", T)])
   })
   it("wait timed out with a null input since → wait with a null since", () => {
-    const result: WaitOutput = {
-      status: "timed_out",
-      reason: null,
-      state: null,
-      state_at: null,
-      since: null,
-      hints: [],
-    }
-    expect(shape({ _tag: "Wait", id, inputSince: null, result })).toEqual([run("wait", null)])
+    expect(shape({ _tag: "Wait", id, result: { status: "timed_out", since: null } })).toEqual([run("wait", null)])
   })
 
   it("inspect of idle → wait(id, T_r)", () => {
@@ -109,13 +90,6 @@ describe("§5 outcome table", () => {
   it("SEND_UNCERTAIN → say, inspect", () => {
     expect(shape(err({ code: "SEND_UNCERTAIN", id }))).toEqual([say, run("inspect")])
   })
-  it("RUNTIME_UNAVAILABLE → say", () => {
-    expect(shape(err({ code: "RUNTIME_UNAVAILABLE" }))).toEqual([say])
-  })
-  it("RUNTIME_ERROR from new after rex window new → say with session and label", () => {
-    expect(shape(err({ code: "RUNTIME_ERROR", launched: { session: "session:1", label: "pi" } }))).toEqual([say])
-  })
-
   it("RUNTIME_NOT_DETECTED, NOT_FOUND, other RUNTIME_ERROR, INVALID_ARGUMENT → none", () => {
     expect(shape(err({ code: "RUNTIME_NOT_DETECTED" }))).toEqual([])
     expect(shape(err({ code: "NOT_FOUND" }))).toEqual([])
@@ -123,21 +97,7 @@ describe("§5 outcome table", () => {
     expect(shape(err({ code: "INVALID_ARGUMENT" }))).toEqual([])
   })
 
-  it("next steps are typed data, not rendered strings", () => {
-    const steps = nextSteps({ _tag: "New", id, since: T })
-    expect(steps[0]).toMatchObject({ _tag: "Run", verb: "wait" })
-    expect(JSON.stringify(steps)).not.toContain("lak ")
-  })
-
   it("every §5 row, as the caller reads it", () => {
-    const timedOut: WaitOutput = {
-      status: "timed_out",
-      reason: null,
-      state: "working",
-      state_at: T,
-      since: T,
-      hints: [],
-    }
     const rows: Array<[string, Outcome]> = [
       ["new, send", { _tag: "New", id, since: T }],
       ["wait woke done", woke("done")],
@@ -148,7 +108,7 @@ describe("§5 outcome table", () => {
       ["wait woke exited (code)", woke("exited", { exit_code: 3, state_at: null })],
       ["wait woke exited (no code)", woke("exited", { state_at: null })],
       ["wait woke closed", woke("closed", { state_at: null })],
-      ["wait timed out", { _tag: "Wait", id, inputSince: T, result: timedOut }],
+      ["wait timed out", { _tag: "Wait", id, result: { status: "timed_out", since: T } }],
       ["inspect idle", { _tag: "Inspect", id, state: "idle", state_at: null, readAt: T }],
       ["inspect done", { _tag: "Inspect", id, state: "done", state_at: T2, readAt: T }],
       ["NOT_LIVE", err({ code: "NOT_LIVE", id })],

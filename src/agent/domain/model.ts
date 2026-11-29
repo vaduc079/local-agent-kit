@@ -1,7 +1,7 @@
 import { Duration, Effect, Schema, SchemaTransformation } from "effect"
-import { Timestamp } from "../../shared/time.js"
+import { CanonicalTimestamp, Timestamp } from "../../shared/time.js"
 
-export { Timestamp }
+export { CanonicalTimestamp, Timestamp }
 
 const NonEmpty = Schema.String.check(Schema.isNonEmpty())
 
@@ -18,7 +18,6 @@ export type BlockedKind = typeof BlockedKind.Type
 export const AgentId = NonEmpty
 export type AgentId = typeof AgentId.Type
 
-/** Where the agent runs (§2). */
 export const RuntimeInfo = Schema.Struct({
   name: Schema.Literal("rex"),
   session: NonEmpty,
@@ -27,7 +26,6 @@ export const RuntimeInfo = Schema.Struct({
 })
 export type RuntimeInfo = typeof RuntimeInfo.Type
 
-/** Every response carries next-step hints rendered by the entry point (§5). */
 export const Hints = Schema.Array(Schema.String)
 export type Hints = typeof Hints.Type
 
@@ -63,20 +61,13 @@ export type RexSnapshot = typeof RexSnapshot.Type
 
 /** One stdout line of `wait-agent.lua` (§4). */
 export const Observation = Schema.Union([
-  Schema.Struct({
-    type: Schema.Literal("snapshot"),
-    records: Schema.Array(RexRecord),
-    child: Child,
-    last_exit: LastExit,
-  }),
+  Schema.Struct({ type: Schema.Literal("snapshot"), ...RexSnapshot.fields }),
   Schema.Struct({ type: Schema.Literal("status"), id: Schema.String, record: RexRecord }),
-  Schema.Struct({ type: Schema.Literal("exited"), exit_code: Schema.optionalKey(Schema.NullOr(Schema.Int)) }),
+  Schema.Struct({ type: Schema.Literal("exited"), exit_code: Schema.NullOr(Schema.Int) }),
   Schema.Struct({ type: Schema.Literal("closed") }),
   Schema.Struct({ type: Schema.Literal("error"), code: Schema.String, message: Schema.String }),
 ])
 export type Observation = typeof Observation.Type
-
-// ---- verb inputs and outputs (§5) ----
 
 export const NewInput = Schema.Struct({
   harness: Harness,
@@ -86,12 +77,12 @@ export const NewInput = Schema.Struct({
   cwd: Schema.optionalKey(NonEmpty),
 })
 export type NewInput = typeof NewInput.Type
-export const NewOutput = Schema.Struct({ id: AgentId, runtime: RuntimeInfo, since: Timestamp, hints: Hints })
+export const NewOutput = Schema.Struct({ id: AgentId, runtime: RuntimeInfo, since: CanonicalTimestamp, hints: Hints })
 export type NewOutput = typeof NewOutput.Type
 
 export const SendInput = Schema.Struct({ id: AgentId, message: NonEmpty })
 export type SendInput = typeof SendInput.Type
-export const SendOutput = Schema.Struct({ id: AgentId, since: Timestamp, hints: Hints })
+export const SendOutput = Schema.Struct({ id: AgentId, since: CanonicalTimestamp, hints: Hints })
 export type SendOutput = typeof SendOutput.Type
 
 export const InspectInput = Schema.Struct({ id: AgentId })
@@ -100,7 +91,7 @@ export const InspectOutput = Schema.Struct({
   id: AgentId,
   runtime: RuntimeInfo,
   state: State,
-  state_at: Schema.NullOr(Timestamp),
+  state_at: Schema.NullOr(CanonicalTimestamp),
   kind: Schema.optionalKey(BlockedKind),
   exit_code: Schema.optionalKey(Schema.Int),
   app: Schema.optionalKey(Schema.String),
@@ -117,7 +108,9 @@ export type CloseOutput = typeof CloseOutput.Type
 export const WaitReason = Schema.Literals(["done", "blocked", "error", "exited", "closed", "aborted"])
 export type WaitReason = typeof WaitReason.Type
 
-const UNIT_MS = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 } as const
+// Largest unit first: encoding takes the first exact fit.
+const UNIT_MS = { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1000, ms: 1 } as const
+const MAX_COUNT = 9_999_999_999
 
 /** CLI `--timeout`: a positive integer and a unit, e.g. `90s`, `30m`, `2h`. Decodes to a `Duration`. */
 export const TimeoutArg = Schema.String.check(Schema.isPattern(/^[1-9][0-9]{0,9}(ms|s|m|h|d)$/u)).pipe(
@@ -128,7 +121,11 @@ export const TimeoutArg = Schema.String.check(Schema.isPattern(/^[1-9][0-9]{0,9}
         const [, n, unit] = /^(\d+)(ms|s|m|h|d)$/u.exec(s) as unknown as [string, string, keyof typeof UNIT_MS]
         return Duration.millis(Number(n) * UNIT_MS[unit])
       },
-      encode: (d: Duration.Duration) => `${Duration.toMillis(d)}ms`,
+      encode: (d: Duration.Duration) => {
+        const total = Duration.toMillis(d)
+        const exact = Object.entries(UNIT_MS).find(([, f]) => total % f === 0 && total / f <= MAX_COUNT)
+        return exact === undefined ? `${total}ms` : `${total / exact[1]}${exact[0]}`
+      },
     }),
   ),
 )
@@ -143,7 +140,7 @@ export const WaitInput = Schema.Struct({
 export type WaitInput = typeof WaitInput.Type
 
 const WaitState = {
-  state_at: Schema.NullOr(Timestamp),
+  state_at: Schema.NullOr(CanonicalTimestamp),
   kind: Schema.optionalKey(BlockedKind),
   exit_code: Schema.optionalKey(Schema.Int),
   hints: Hints,
@@ -153,14 +150,14 @@ export const WaitOutput = Schema.Union([
     status: Schema.Literal("woke"),
     reason: WaitReason,
     state: State,
-    since: Timestamp,
+    since: CanonicalTimestamp,
     ...WaitState,
   }),
   Schema.Struct({
     status: Schema.Literal("timed_out"),
     reason: Schema.Null,
     state: Schema.NullOr(State),
-    since: Schema.NullOr(Timestamp),
+    since: Schema.NullOr(CanonicalTimestamp),
     ...WaitState,
   }),
 ])

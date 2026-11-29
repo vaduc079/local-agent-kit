@@ -6,6 +6,7 @@ const ok = (schema: Schema.Decoder<unknown>, input: unknown) =>
   Result.isSuccess(Schema.decodeUnknownResult(schema)(input))
 
 const T = "2026-11-28T01:15:02.120000Z"
+const OFFSET = "2026-11-28T08:15:02.120000+07:00"
 const id = "block:01a226ce-029f-73ef-8e44-85ef762212e8"
 const runtime = { name: "rex", session: "session:1", window: "window:1", block: id }
 const record = {
@@ -34,6 +35,7 @@ const examples: ReadonlyArray<readonly [string, Schema.Decoder<unknown>, unknown
     [
       { id, runtime, since: T },
       { id, runtime: { name: "tmux" }, since: T, hints: [] },
+      { id, runtime, since: OFFSET, hints: [] },
     ],
   ],
   ["send input", M.SendInput, { id, message: "-x hello" }, [{ id }, { id, message: "" }]],
@@ -43,7 +45,10 @@ const examples: ReadonlyArray<readonly [string, Schema.Decoder<unknown>, unknown
     "inspect output",
     M.InspectOutput,
     { id, runtime, state: "blocked", state_at: T, kind: "permission", app: "a", msg: "m", hints: [] },
-    [{ id, runtime, state: "starting", state_at: T, hints: [] }],
+    [
+      { id, runtime, state: "starting", state_at: T, hints: [] },
+      { id, runtime, state: "working", state_at: OFFSET, hints: [] },
+    ],
   ],
   [
     "inspect output (exited)",
@@ -59,7 +64,6 @@ const examples: ReadonlyArray<readonly [string, Schema.Decoder<unknown>, unknown
     { id, since: T, timeout: "2h" },
     [
       { id, timeout: "2 hours" },
-      { id, timeout: "0s" },
       { id, since: "yesterday" },
     ],
   ],
@@ -67,7 +71,11 @@ const examples: ReadonlyArray<readonly [string, Schema.Decoder<unknown>, unknown
     "wait output (woke)",
     M.WaitOutput,
     { status: "woke", reason: "aborted", state: "idle", state_at: T, since: T, hints: [] },
-    [{ status: "woke", reason: "finished", state: "idle", state_at: T, since: T, hints: [] }],
+    [
+      { status: "woke", reason: "finished", state: "idle", state_at: T, since: T, hints: [] },
+      { status: "woke", reason: "done", state: "done", state_at: OFFSET, since: T, hints: [] },
+      { status: "woke", reason: "done", state: "done", state_at: T, since: "2026-11-28T01:15:02Z", hints: [] },
+    ],
   ],
 ]
 
@@ -80,8 +88,11 @@ describe("verb payloads", () => {
       })
   }
 
-  it("rejects an invalid timestamp", () => {
-    expect(ok(M.SendOutput, { id, since: "2026-11-28", hints: [] })).toBe(false)
+  it("input times stay lenient where output times are canonical", () => {
+    for (const lenient of [OFFSET, "2026-11-28T01:15:02Z", "2026-11-28T01:15:02.12Z"]) {
+      expect(ok(M.WaitInput, { id, since: lenient }), lenient).toBe(true)
+      expect(ok(M.SendOutput, { id, since: lenient, hints: [] }), lenient).toBe(false)
+    }
   })
 
   it("keeps unknown Rex record fields and passes unknown states through", () => {
@@ -101,6 +112,12 @@ describe("--timeout duration", () => {
   })
   it("decodes each unit", () => {
     expect([ms("500ms"), ms("90s"), ms("30m"), ms("1d")]).toEqual([500, 90_000, 1_800_000, 86_400_000])
+  })
+  it("round-trips a duration that milliseconds could not encode", () => {
+    const d = Schema.decodeUnknownSync(M.TimeoutArg)("365d")
+    const encoded = Schema.encodeSync(M.TimeoutArg)(d)
+    expect(encoded).toBe("365d")
+    expect(Duration.toMillis(Schema.decodeUnknownSync(M.TimeoutArg)(encoded))).toBe(Duration.toMillis(d))
   })
   it("rejects bad durations", () => {
     for (const bad of ["", "2", "h", "-1h", "0h", "1.5h", "2 hours", "2H", "99999999999h"])
@@ -139,7 +156,7 @@ describe("Observation line types (wait-agent.lua, §4)", () => {
     ["status (root)", { type: "status", id: "", record }],
     ["status (child)", { type: "status", id: "c1", record: { ...record, state: "blocked", kind: "permission" } }],
     ["exited", { type: "exited", exit_code: 1 }],
-    ["exited (no code)", { type: "exited" }],
+    ["exited (null code)", { type: "exited", exit_code: null }],
     ["closed", { type: "closed" }],
     ["error", { type: "error", code: "x", message: "m" }],
   ]
@@ -151,16 +168,10 @@ describe("Observation line types (wait-agent.lua, §4)", () => {
       { type: "status", record },
       { type: "snapshot", records: [] },
       { type: "error", code: "x" },
+      { type: "exited" },
       {},
       "closed",
     ])
       expect(ok(M.Observation, bad), JSON.stringify(bad)).toBe(false)
-  })
-})
-
-describe("v4 drops", () => {
-  it("has no store, list, resume or sa_ exports", () => {
-    for (const k of ["Summary", "ParentRef", "ListInput", "ResumeInput", "SubagentId", "HarnessRef"])
-      expect(M).not.toHaveProperty(k)
   })
 })

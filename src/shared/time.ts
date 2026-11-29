@@ -43,10 +43,6 @@ const daysInMonth = (y: number, m: number): number =>
 const US_PER_SEC = 1_000_000
 const US_PER_DAY = 86_400 * US_PER_SEC
 
-/**
- * Parse ISO 8601 (any UTC offset, up to 6 fractional digits) to epoch µs.
- * Fails when the instant is before 1970 or beyond `Number.MAX_SAFE_INTEGER` µs.
- */
 export const parseTimestamp = (input: string): Result.Result<number, TimeParseError> => {
   const bad = (message: string) => Result.fail(new TimeParseError({ input, message }))
   const m = ISO.exec(input)
@@ -80,7 +76,6 @@ export const formatTimestamp = (us: number): string => {
   return `${p(y, 4)}-${p(m, 2)}-${p(d, 2)}T${p(Math.floor(sec / 3600), 2)}:${p(Math.floor((sec % 3600) / 60), 2)}:${p(sec % 60, 2)}.${p(rem - sec * US_PER_SEC, 6)}Z`
 }
 
-/** Wall clock (ms, through `Clock`) as epoch µs. */
 export const nowMicros: Effect.Effect<number> = Effect.map(Clock.currentTimeMillis, (ms) => ms * 1000)
 
 /** ISO 8601 string that `parseTimestamp` accepts. Kept as written (offset and digits unchanged). */
@@ -88,3 +83,14 @@ export const Timestamp = Schema.String.check(
   Schema.makeFilter((s: string) => (Result.isSuccess(parseTimestamp(s)) ? undefined : "a valid ISO 8601 timestamp")),
 )
 export type Timestamp = typeof Timestamp.Type
+
+/** Exactly what `formatTimestamp` produces (UTC, `Z`, six fractional digits): the form of every public output time. */
+export const CanonicalTimestamp = Schema.String.check(
+  Schema.makeFilter((s: string) => {
+    const r = parseTimestamp(s)
+    return Result.isSuccess(r) && formatTimestamp(r.success) === s
+      ? undefined
+      : "a canonical UTC timestamp with six fractional digits"
+  }),
+)
+export type CanonicalTimestamp = typeof CanonicalTimestamp.Type

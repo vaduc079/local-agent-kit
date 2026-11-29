@@ -1,4 +1,4 @@
-import type { BlockedKind, State, WaitOutput, WaitReason } from "./model.js"
+import type { BlockedKind, State, WaitReason } from "./model.js"
 
 /** Typed next step (§5). Entry points render it: CLI syntax in `agent/cli.ts`, MCP in `agent/mcp.ts`. */
 export type NextStep =
@@ -13,12 +13,21 @@ export type NextStep =
     }
   | { readonly _tag: "Say"; readonly text: string }
 
-/** What a verb or error produced, with the facts its next steps need. */
+export type WaitResult =
+  | { readonly status: "timed_out"; readonly since: string | null }
+  | {
+      readonly status: "woke"
+      readonly reason: WaitReason
+      readonly kind?: BlockedKind | undefined
+      readonly state_at: string | null
+      readonly exit_code?: number | undefined
+    }
+
 export type Outcome =
   | { readonly _tag: "New"; readonly id: string; readonly since: string }
   | { readonly _tag: "Send"; readonly id: string; readonly since: string }
   | { readonly _tag: "Close" }
-  | { readonly _tag: "Wait"; readonly id: string; readonly result: WaitOutput; readonly inputSince: string | null }
+  | { readonly _tag: "Wait"; readonly id: string; readonly result: WaitResult }
   | {
       readonly _tag: "Inspect"
       readonly id: string
@@ -89,7 +98,6 @@ const finishedSteps = (id: string, reason: "done" | "error" | "aborted"): Readon
   run("close", id, HINTS.closeIt),
 ]
 
-/** A lifecycle state seen by `wait` (as the woken reason) or by `inspect`. */
 const stateSteps = (
   id: string,
   state: WaitReason | State,
@@ -142,7 +150,7 @@ export const nextSteps = (o: Outcome): ReadonlyArray<NextStep> => {
       return []
     case "Wait": {
       const r = o.result
-      if (r.status === "timed_out") return [run("wait", o.id, HINTS.timedOut, o.inputSince)]
+      if (r.status === "timed_out") return [run("wait", o.id, HINTS.timedOut, r.since)]
       return stateSteps(o.id, r.reason, r.kind, r.state_at, r.exit_code)
     }
     case "Inspect":

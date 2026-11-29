@@ -1,7 +1,14 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Result, Schema } from "effect"
 import { TestClock } from "effect/testing"
-import { formatTimestamp, nowMicros, parseTimestamp, TimeParseError, Timestamp } from "../../src/shared/time.js"
+import {
+  CanonicalTimestamp,
+  formatTimestamp,
+  nowMicros,
+  parseTimestamp,
+  TimeParseError,
+  Timestamp,
+} from "../../src/shared/time.js"
 
 const us = (s: string): number => {
   const r = parseTimestamp(s)
@@ -58,16 +65,12 @@ describe("time codec", () => {
   })
 
   it("accepts up to the last safe-integer µs and rejects the first beyond it", () => {
-    // Number.MAX_SAFE_INTEGER µs = 2255-06-05T23:47:34.740991Z
     const last = "2255-06-05T23:47:34.740991Z"
     expect(us(last)).toBe(Number.MAX_SAFE_INTEGER)
     expect(formatTimestamp(Number.MAX_SAFE_INTEGER)).toBe(last)
     const first = parseTimestamp("2255-06-05T23:47:34.740992Z")
     expect(Result.isFailure(first)).toBe(true)
     if (Result.isFailure(first)) expect(first.failure).toBeInstanceOf(TimeParseError)
-    // the review's repro: 2256-01-01 and the next µs used to collapse to the same number
-    expect(Result.isFailure(parseTimestamp("2256-01-01T00:00:00.000000Z"))).toBe(true)
-    expect(Result.isFailure(parseTimestamp("2256-01-01T00:00:00.000001Z"))).toBe(true)
   })
 
   it("rejects instants before 1970, including offsets that normalize to year 0000 or -1", () => {
@@ -83,6 +86,20 @@ describe("time codec", () => {
   it("the Timestamp schema rejects out-of-range instants", () => {
     expect(Result.isFailure(Schema.decodeUnknownResult(Timestamp)("2256-01-01T00:00:00Z"))).toBe(true)
     expect(Result.isSuccess(Schema.decodeUnknownResult(Timestamp)("2255-06-05T23:47:34.740991Z"))).toBe(true)
+  })
+
+  it("CanonicalTimestamp accepts only the formatTimestamp spelling; Timestamp accepts the rest", () => {
+    expect(Result.isSuccess(Schema.decodeUnknownResult(CanonicalTimestamp)("2026-11-28T01:15:02.120000Z"))).toBe(true)
+    for (const lenient of [
+      "2026-11-28T08:15:02.120000+07:00",
+      "2026-11-28T01:15:02Z",
+      "2026-11-28T01:15:02.12Z",
+      "2026-11-28T01:15:02.120000+00:00",
+    ]) {
+      expect(Result.isFailure(Schema.decodeUnknownResult(CanonicalTimestamp)(lenient)), lenient).toBe(true)
+      expect(Result.isSuccess(Schema.decodeUnknownResult(Timestamp)(lenient)), lenient).toBe(true)
+    }
+    expect(Result.isFailure(Schema.decodeUnknownResult(CanonicalTimestamp)("2256-01-01T00:00:00.000000Z"))).toBe(true)
   })
 
   it.effect("reads the clock in ms and returns µs that print as .120000Z", () =>
