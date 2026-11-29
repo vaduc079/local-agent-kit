@@ -1,7 +1,12 @@
 import { Layer, Result } from "effect"
 import type { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
+import { type Agents, agentsLayer } from "../agent/Agents.js"
 import { agentError, type AgentError } from "../agent/domain/errors.js"
+import { harnessesLayer } from "../agent/Harness.js"
 import type { Runtime } from "../agent/Runtime.js"
+import { claudeHarness } from "../integrations/claude/agent-harness.js"
+import { codexHarness } from "../integrations/codex/agent-harness.js"
+import { piHarness } from "../integrations/pi/agent-harness.js"
 import { rexRuntimeLayer } from "../integrations/rex/agent-runtime.js"
 import { rexClientLayer } from "../integrations/rex/RexClient.js"
 
@@ -19,3 +24,10 @@ export const detectRuntime = (
     ? Result.fail(agentError({ code: "RUNTIME_NOT_DETECTED" }, "No runtime detected: REX_BLOCK is empty or unset."))
     : Result.succeed({ callerId: block, layer: Layer.provide(rexRuntimeLayer, rexClientLayer) })
 }
+
+/** Agents for the verbs, plus Runtime for `wait`, both on the detected runtime. */
+export const appLayer = (detected: DetectedRuntime): Layer.Layer<Agents | Runtime, never, ChildProcessSpawner> =>
+  Layer.provideMerge(
+    agentsLayer,
+    Layer.merge(detected.layer, harnessesLayer({ claude: claudeHarness, codex: codexHarness, pi: piHarness })),
+  )
