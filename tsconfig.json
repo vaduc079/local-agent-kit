@@ -24,7 +24,11 @@
           "@effect/platform-node/NodeRuntime",
           "effect/process/ChildProcess",
           "effect/process/ChildProcessSpawner",
-          "@effect/vitest#it"
+          "@effect/vitest#it",
+          "effect/ai/McpServer",
+          "effect/ai/McpProtocol",
+          "effect/ai/McpSchema",
+          "effect/Stdio"
         ],
         "diagnosticSeverity": {
           "floatingEffect": "error",
