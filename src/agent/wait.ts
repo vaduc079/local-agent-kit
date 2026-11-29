@@ -1,6 +1,6 @@
 import { Clock, Duration, Effect, Result, Stream } from "effect"
 import { formatTimestamp, nowMicros, parseTimestamp } from "../shared/time.js"
-import { deriveState, type RexRead } from "./domain/derive-state.js"
+import { deriveState } from "./domain/derive-state.js"
 import { agentError, type AgentError } from "./domain/errors.js"
 import type { BlockedKind, State, WaitInput, WaitReason } from "./domain/model.js"
 import { nextSteps, type NextStep } from "./domain/next-steps.js"
@@ -9,6 +9,9 @@ import { Runtime } from "./Runtime.js"
 
 const RESTART_DELAY = Duration.seconds(1)
 const OUTAGE_BUDGET_MS = 30_000
+
+/** Elapsed-time readings come from the monotonic clock; `nowMicros` (wall) is for Rex cursors only. */
+const monotonicMillis = Effect.map(Clock.monotonicTimeNanos, (nanos) => Number(nanos / 1_000_000n))
 
 type Wake = Extract<WakeDecision, { readonly wake: true }>
 
@@ -27,7 +30,7 @@ export type WaitDone =
   | {
       readonly status: "timed_out"
       readonly reason: null
-      /** From the latest snapshot; null when none was read. */
+      /** State from the latest snapshot, or null if none was read. */
       readonly state: State | null
       readonly state_at: string | null
       readonly since: string | null
@@ -42,7 +45,6 @@ const closedAt = (now: number): Wake => ({
   since: now,
 })
 
-/** §4 Loop and Outage budget: one snapshot, then each event judged alone, restarting the watch after a failure. */
 export const wait = (input: WaitInput): Effect.Effect<WaitDone, AgentError, Runtime> =>
   Effect.gen(function* () {
     const runtime = yield* Runtime
@@ -51,7 +53,7 @@ export const wait = (input: WaitInput): Effect.Effect<WaitDone, AgentError, Runt
       onSuccess: (us) => Effect.succeed(us),
     })
     const sinceOut = since === null ? null : formatTimestamp(since)
-    const startedAt = yield* Clock.currentTimeMillis
+    const startedAt = yield* monotonicMillis
     const deadlineAt = startedAt + Duration.toMillis(input.timeout)
 
     let workingAt: number | null = null
@@ -86,7 +88,6 @@ export const wait = (input: WaitInput): Effect.Effect<WaitDone, AgentError, Runt
       next: nextSteps({ _tag: "Wait", id: input.id, result: { status: "timed_out", since: sinceOut } }),
     })
 
-    // A failure here is an outage; a missing block is a wake.
     const attempt: Effect.Effect<Wake, AgentError> = Effect.gen(function* () {
       upSince = null
       const at = yield* runtime.locate(input.id)
@@ -98,8 +99,8 @@ export const wait = (input: WaitInput): Effect.Effect<WaitDone, AgentError, Runt
           Effect.gen(function* () {
             if (obs.type === "error") return yield* agentError({ code: "RUNTIME_ERROR" }, obs.message)
             if (obs.type === "snapshot") {
-              upSince ??= yield* Clock.currentTimeMillis
-              const derived = deriveState(obs as RexRead)
+              upSince ??= yield* monotonicMillis
+              const derived = deriveState(obs)
               latest = { state: derived.state, state_at: derived.state_at }
               if (derived.root?.state === "working") workingAt = Math.max(workingAt ?? derived.root.at, derived.root.at)
               const decision = decideWake({ derived, since, requestedAt, workingAt })
@@ -126,7 +127,7 @@ export const wait = (input: WaitInput): Effect.Effect<WaitDone, AgentError, Runt
       while (true) {
         const result = yield* Effect.result(attempt)
         if (Result.isSuccess(result)) return woke(result.success)
-        const now = yield* Clock.currentTimeMillis
+        const now = yield* monotonicMillis
         if (upSince !== null && now - upSince >= OUTAGE_BUDGET_MS) budgetStart = null
         if (budgetStart === null) budgetStart = now
         else if (now - budgetStart >= OUTAGE_BUDGET_MS) {

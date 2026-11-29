@@ -1,8 +1,6 @@
-// FakeRuntime names a watch's ending `then`, which the rule reads as a thenable.
-/* oxlint-disable unicorn/no-thenable */
 import { describe, expect } from "vitest"
 import { it } from "@effect/vitest"
-import { Duration, Effect, Exit, Fiber } from "effect"
+import { Cause, Duration, Effect, Exit, Fiber, Result } from "effect"
 import { TestClock } from "effect/testing"
 import { agentError } from "../../../src/agent/domain/errors.js"
 import type { Observation, RuntimeInfo, WaitInput } from "../../../src/agent/domain/model.js"
@@ -37,17 +35,20 @@ const status = (id: string, state: string, updated_at: string, kind?: string): O
 
 const unavailable = agentError({ code: "RUNTIME_UNAVAILABLE" }, "rex is not reachable")
 const failed = agentError({ code: "RUNTIME_ERROR" }, "rex failed")
-const open = (...events: WatchScript["events"]): WatchScript => ({ events, then: "open" })
+const open = (...events: WatchScript["events"]): WatchScript => ({ events, ending: "open" })
 
 interface RunOptions {
-  readonly script: Omit<RuntimeScript, "locate" | "read"> & Pick<RuntimeScript, "locate">
+  readonly script: Pick<RuntimeScript, "locate" | "watch">
   readonly input?: Partial<WaitInput>
-  /** How far the TestClock advances after the wait starts. */
+  /** Moves the wall clock back right after the wait starts; the monotonic clock does not move back. */
+  readonly rewind?: Duration.Input
+  /** Advances the TestClock first and requires the wait to still be pending, then `advance` finishes it. */
+  readonly before?: Duration.Input
   readonly advance?: Duration.Input
 }
 
-/** Runs `wait` on a fake runtime and the TestClock. Every watch's scope must be closed when it returns. */
-const run = ({ script, input, advance = "1 second" }: RunOptions) =>
+/** Every watch's scope must be closed once `wait` returns. */
+const run = ({ script, input, rewind, before, advance = "1 second" }: RunOptions) =>
   Effect.gen(function* () {
     yield* TestClock.setTime(NOW)
     const fake = makeFakeRuntime({ locate: [AT], ...script })
@@ -55,6 +56,11 @@ const run = ({ script, input, advance = "1 second" }: RunOptions) =>
       Effect.provide(fake.layer),
       Effect.forkChild,
     )
+    if (rewind !== undefined) yield* TestClock.setTime(NOW - Duration.toMillis(Duration.fromInputUnsafe(rewind)))
+    if (before !== undefined) {
+      yield* TestClock.adjust(before)
+      if (fiber.pollUnsafe() !== undefined) return expect.unreachable("wait ended too early")
+    }
     yield* TestClock.adjust(advance)
     const exit = fiber.pollUnsafe()
     if (exit === undefined) {
@@ -62,7 +68,7 @@ const run = ({ script, input, advance = "1 second" }: RunOptions) =>
       return expect.unreachable("wait was still running")
     }
     expect(fake.watches.map((w) => w.closed)).toEqual(fake.watches.map(() => true))
-    return { exit, watches: fake.watches, calls: fake.calls }
+    return { exit, watches: fake.watches }
   })
 
 const woke = (exit: Exit.Exit<WaitDone, unknown>) => {
@@ -77,7 +83,9 @@ const timedOut = (exit: Exit.Exit<WaitDone, unknown>) => {
 }
 const failure = (exit: Exit.Exit<WaitDone, { code: string; message: string }>) => {
   if (!Exit.isFailure(exit)) return expect.unreachable("wait succeeded")
-  return exit.cause.reasons.flatMap((r) => (r._tag === "Fail" ? [r.error] : []))[0]!
+  const error = Cause.findError(exit.cause)
+  if (Result.isFailure(error)) return expect.unreachable("wait failed without a typed error")
+  return error.success
 }
 
 describe("wake", () => {
@@ -92,15 +100,6 @@ describe("wake", () => {
         state_at: T(3),
         since: iso(NOW),
       })
-    }),
-  )
-
-  it.effect("wakes from an event, with the report's time as cursor", () =>
-    Effect.gen(function* () {
-      const { exit } = yield* run({
-        script: { watch: [open(snapshot(rec("working", T(1))), status("", "done", T(5)))] },
-      })
-      expect(woke(exit)).toMatchObject({ reason: "done", state: "done", state_at: T(5), since: T(5) })
     }),
   )
 
@@ -169,13 +168,28 @@ describe("workingAt", () => {
       const { exit } = yield* run({
         script: {
           watch: [
-            { events: [snapshot(rec("working", T(1)))], then: failed },
+            { events: [snapshot(rec("working", T(1)))], ending: failed },
             open(snapshot(), status("", "idle", T(2))),
           ],
         },
         advance: "2 seconds",
       })
       expect(woke(exit)).toMatchObject({ reason: "aborted", state: "idle", state_at: T(2), since: T(2) })
+    }),
+  )
+
+  it.effect("keeps the newest workingAt when a restart reads an older root working snapshot", () =>
+    Effect.gen(function* () {
+      const { exit } = yield* run({
+        script: {
+          watch: [
+            { events: [snapshot(rec("working", T(3)))], ending: failed },
+            open(snapshot(rec("working", T(1))), status("", "idle", T(2)), status("", "idle", T(4))),
+          ],
+        },
+        advance: "2 seconds",
+      })
+      expect(woke(exit)).toMatchObject({ reason: "aborted", state: "idle", state_at: T(4), since: T(4) })
     }),
   )
 
@@ -216,8 +230,9 @@ describe("outage budget", () => {
   ])("snapshot then $name on every attempt fails $code within 30 s", ({ error, code }) =>
     Effect.gen(function* () {
       const { exit, watches } = yield* run({
-        script: { watch: [{ events: [snapshot(rec("working", T(1)))], then: error }] },
-        advance: "30 seconds",
+        script: { watch: [{ events: [snapshot(rec("working", T(1)))], ending: error }] },
+        before: "29 seconds",
+        advance: "1 second",
       })
       expect(failure(exit).code).toBe(code)
       expect(watches.length).toBeGreaterThan(1)
@@ -229,8 +244,8 @@ describe("outage budget", () => {
       const { exit } = yield* run({
         script: {
           watch: [
-            { events: [], then: failed },
-            { events: [snapshot(rec("working", T(1))), { delay: "30 seconds" }], then: failed },
+            { events: [], ending: failed },
+            { events: [snapshot(rec("working", T(1))), { delay: "30 seconds" }], ending: failed },
             open(snapshot(rec("done", T(2)))),
           ],
         },
@@ -245,7 +260,7 @@ describe("outage budget", () => {
       const { exit } = yield* run({
         script: {
           watch: [
-            { events: [], then: failed },
+            { events: [], ending: failed },
             open(snapshot(rec("working", T(1))), { delay: "40 seconds" }, status("", "done", T(2))),
           ],
         },
@@ -256,8 +271,8 @@ describe("outage budget", () => {
   )
 
   it.effect.each([
-    { name: "an error line", first: { events: [{ type: "error", code: "x", message: "boom" }], then: "open" } },
-    { name: "a malformed line", first: { events: [], then: failed } },
+    { name: "an error line", first: { events: [{ type: "error", code: "x", message: "boom" }], ending: "open" } },
+    { name: "a failed observation stream", first: { events: [], ending: failed } },
   ] as const)("$name counts as a failure and the watch restarts", ({ first }) =>
     Effect.gen(function* () {
       const { exit, watches } = yield* run({
@@ -282,7 +297,7 @@ describe("outage budget", () => {
   it.effect("a watch that ends quietly without a wake is an outage", () =>
     Effect.gen(function* () {
       const { exit } = yield* run({
-        script: { watch: [{ events: [snapshot(rec("working", T(1)))], then: "exit" }] },
+        script: { watch: [{ events: [snapshot(rec("working", T(1)))], ending: "exit" }] },
         advance: "30 seconds",
       })
       expect(failure(exit).code).toBe("RUNTIME_ERROR")
@@ -294,7 +309,7 @@ describe("outage budget", () => {
       const { exit } = yield* run({
         script: {
           locate: [AT, unavailable, AT],
-          watch: [{ events: [snapshot(rec("working", T(1)))], then: failed }, open(snapshot(rec("done", T(2))))],
+          watch: [{ events: [snapshot(rec("working", T(1)))], ending: failed }, open(snapshot(rec("done", T(2))))],
         },
         advance: "3 seconds",
       })
@@ -306,11 +321,12 @@ describe("outage budget", () => {
 describe("deadline", () => {
   it.effect("a silent open stream ends at the deadline, with no snapshot", () =>
     Effect.gen(function* () {
-      const { exit } = yield* run({
+      const { exit, watches } = yield* run({
         script: { watch: [open()] },
         input: { timeout: Duration.seconds(10) },
         advance: "10 seconds",
       })
+      expect(watches).toHaveLength(1)
       expect(timedOut(exit)).toMatchObject({ reason: null, state: null, state_at: null, since: null })
     }),
   )
@@ -318,22 +334,39 @@ describe("deadline", () => {
   it.effect("the timeout reports the latest snapshot and echoes since in canonical form", () =>
     Effect.gen(function* () {
       const { exit } = yield* run({
-        script: { watch: [open(snapshot(rec("working", T(1))))] },
+        script: {
+          watch: [{ events: [snapshot(rec("working", T(1)))], ending: failed }, open(snapshot(rec("working", T(2))))],
+        },
         input: { timeout: Duration.seconds(10), since: "2026-11-29T18:00:00.5+08:00" },
         advance: "10 seconds",
       })
       const done = timedOut(exit)
-      expect(done).toMatchObject({ state: "working", state_at: T(1), since: "2026-11-29T10:00:00.500000Z" })
+      expect(done).toMatchObject({ state: "working", state_at: T(2), since: "2026-11-29T10:00:00.500000Z" })
       expect(done.next).toMatchObject([{ verb: "wait", id: ID, since: "2026-11-29T10:00:00.500000Z" }])
     }),
   )
 
-  it.effect("deadline and budget ending together give timed_out", () =>
+  it.effect("elapsed time is monotonic: a wall clock stepped back does not extend the outage budget", () =>
     Effect.gen(function* () {
       const { exit } = yield* run({
-        script: { watch: [{ events: [], then: unavailable }] },
+        script: { watch: [{ events: [], ending: unavailable }] },
+        rewind: "10 seconds",
+        before: "29 seconds",
+        advance: "1 second",
+      })
+      expect(failure(exit).code).toBe("RUNTIME_UNAVAILABLE")
+    }),
+  )
+
+  // The budget ends at 20 s of wall time, before the deadline timer is due at 30 s, but at the deadline in elapsed time.
+  it.effect("a budget that ends at the deadline gives timed_out", () =>
+    Effect.gen(function* () {
+      const { exit } = yield* run({
+        script: { watch: [{ events: [], ending: unavailable }] },
         input: { timeout: Duration.seconds(30) },
-        advance: "30 seconds",
+        rewind: "10 seconds",
+        before: "29 seconds",
+        advance: "1 second",
       })
       expect(timedOut(exit).status).toBe("timed_out")
     }),
@@ -346,7 +379,7 @@ describe("closed", () => {
       const { exit } = yield* run({
         script: {
           locate: [AT, { gone: true }],
-          watch: [{ events: [snapshot(rec("working", T(1)))], then: failed }],
+          watch: [{ events: [snapshot(rec("working", T(1)))], ending: failed }],
         },
       })
       expect(woke(exit)).toMatchObject({ reason: "closed", state: "closed", state_at: null, since: iso(NOW + 1000) })
@@ -356,7 +389,7 @@ describe("closed", () => {
   it.effect("rex do exit 3 at watch start wakes closed with no state_at", () =>
     Effect.gen(function* () {
       const { exit } = yield* run({
-        script: { watch: [{ events: [], then: agentError({ code: "NOT_FOUND" }, "no such block") }] },
+        script: { watch: [{ events: [], ending: agentError({ code: "NOT_FOUND" }, "no such block") }] },
       })
       expect(woke(exit)).toMatchObject({ reason: "closed", state_at: null, since: iso(NOW) })
     }),

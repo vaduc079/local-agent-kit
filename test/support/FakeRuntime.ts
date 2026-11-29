@@ -10,7 +10,7 @@ export type Step<A> = A | AgentError
 export interface WatchScript {
   readonly events: ReadonlyArray<Observation | { readonly delay: Duration.Input }>
   /** `"exit"`: the stream ends (rex exit 0). `"open"`: it stays open. An `AgentError`: the stream fails. */
-  readonly then: "exit" | "open" | AgentError
+  readonly ending: "exit" | "open" | AgentError
 }
 
 /**
@@ -74,16 +74,16 @@ export const makeFakeRuntime = (script: RuntimeScript) => {
         calls.push({ method: "watch", args: [at] })
         const call = counts.get("watch") ?? 0
         counts.set("watch", call + 1)
-        const { events, then } = nth("watch", script.watch, call)
+        const { events, ending } = nth("watch", script.watch, call)
         const record: WatchRecord = { closed: false }
         watches.push(record)
-        const ending: Stream.Stream<never, AgentError> =
-          then === "exit" ? Stream.empty : then === "open" ? Stream.never : Stream.fail(then)
+        const tail: Stream.Stream<never, AgentError> =
+          ending === "exit" ? Stream.empty : ending === "open" ? Stream.never : Stream.fail(ending)
         return Stream.fromIterable(events).pipe(
           Stream.flatMap((e) =>
             "delay" in e ? Stream.drain(Stream.fromEffect(Effect.sleep(e.delay))) : Stream.succeed(e),
           ),
-          Stream.concat(ending),
+          Stream.concat(tail),
           Stream.ensuring(Effect.sync(() => (record.closed = true))),
         )
       }),
