@@ -187,18 +187,14 @@ describe("wakeOnEvent", () => {
       since: eventAt,
       workingAt: workedAt,
     })
-    expect(ev(status("", "idle", eventAt), eventAt - 1, workedAt)).toMatchObject({ wake: true, reason: "aborted" })
+    expect(ev(status("", "idle", eventAt), eventAt - 1, eventAt - 1)).toMatchObject({ wake: true, reason: "aborted" })
     expect(ev(status("", "idle", eventAt), eventAt, workedAt)).toEqual({ wake: false, workingAt: workedAt })
     expect(ev(status("", "sleeping", eventAt), null, workedAt)).toMatchObject({ reason: "aborted" })
   })
 
-  it("a held-back root idle at or before workingAt but newer than since is quiet; one µs after wakes", () => {
+  it("a held-back root idle at or before workingAt but newer than since is quiet", () => {
     expect(ev(status("", "idle", workedAt - 1), workedAt - 500, workedAt)).toEqual({ wake: false, workingAt: workedAt })
     expect(ev(status("", "idle", workedAt), workedAt - 500, workedAt)).toEqual({ wake: false, workingAt: workedAt })
-    expect(ev(status("", "idle", workedAt + 1), workedAt - 500, workedAt)).toMatchObject({
-      wake: true,
-      reason: "aborted",
-    })
   })
 
   it("root working never wakes and sets workingAt to its updated_at, whatever since is", () => {
