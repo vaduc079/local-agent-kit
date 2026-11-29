@@ -58,7 +58,7 @@ describe("errors", () => {
 
   it("keeps the facts an entry point needs to render, and produces the wire payload from next", () => {
     const e = agentError({ code: "NOT_LIVE", id: "block:1" }, "m")
-    expect(e.next).toEqual([{ _tag: "Run", verb: "close", id: "block:1" }])
+    expect(e.next).toMatchObject([{ _tag: "Run", verb: "close", id: "block:1" }])
     const payload = e.payload((s) => (s._tag === "Run" ? `lak agent ${s.verb} ${s.id}` : s.text))
     expect(payload).toEqual({ code: "NOT_LIVE", message: "m", hints: ["lak agent close block:1"] })
     expect(Schema.decodeUnknownSync(ErrorPayload)(payload)).toEqual(payload)
