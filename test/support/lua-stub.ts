@@ -24,5 +24,8 @@ local function enc(v)
 end
 `
 
-/** Run a Lua program given on stdin. */
-export const runLua = (program: string) => spawnSync("lua", ["-"], { encoding: "utf8", input: program })
+export const runLua = (program: string) => {
+  const out = spawnSync("lua", ["-"], { encoding: "utf8", input: program })
+  if (out.status !== 0) throw new Error(`lua exited ${String(out.status)}: ${out.stderr}`)
+  return out
+}

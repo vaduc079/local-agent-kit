@@ -59,7 +59,6 @@ export class Throwaway {
     rex("send", "-s", target.session, "-b", target.block, `${text}\n`)
   }
 
-  /** Kill every session this created, except those on a server in `deadServers`; throws all failures at the end. */
   cleanup(deadServers: ReadonlySet<string> = new Set()): void {
     const failures: Array<Error> = []
     for (const { session, server } of this.sessions) {

@@ -29,7 +29,7 @@ print("STOP:" .. tostring(stopped))
   const all = out.stdout.split("\n").filter((l) => l !== "")
   const stop = all.pop()!.slice("STOP:".length)
   const lines = all.map((l) => JSON.parse(l) as Record<string, unknown>)
-  return { lines, stop: stop === "nil" ? null : Number(stop), status: out.status, stderr: out.stderr }
+  return { lines, stop: stop === "nil" ? null : Number(stop) }
 }
 
 const OK = `
@@ -107,7 +107,6 @@ describe.skipIf(!hasLua)("wait-agent.lua", () => {
       end
       ${OK}`,
     )
-    expect(out.status).toBe(0)
     expect(out.lines).toHaveLength(1)
   })
 
