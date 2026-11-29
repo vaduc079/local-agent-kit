@@ -7,7 +7,7 @@
     "lak": "dist/bin.js"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && mkdir -p dist/integrations/rex && cp src/integrations/rex/read-state.lua src/integrations/rex/wait-agent.lua dist/integrations/rex/",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
     "format": "oxfmt",

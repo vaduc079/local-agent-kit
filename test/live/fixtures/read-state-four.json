@@ -1,0 +1,36 @@
+{
+  "block:01a22338-320a-74c6-8f66-e1848baa53b7": {
+    "records": [],
+    "child": {
+      "argv0": "sleep",
+      "cwd": "/work/repo",
+      "invoked_path": "/bin/sleep",
+      "name": "sleep",
+      "path": "/bin/sleep",
+      "pid": 29096,
+      "user": "user",
+      "user_id": 504
+    },
+    "last_exit": null
+  },
+  "block:00000000-0000-7000-8000-000000000000": {
+    "gone": true
+  },
+  "block:00000000-0000-7000-8000-000000000001": {
+    "gone": true
+  },
+  "block:01a22338-3238-7b1f-9a0e-3384b4f9d323": {
+    "records": [],
+    "child": {
+      "argv0": "sleep",
+      "cwd": "/work/repo",
+      "invoked_path": "/bin/sleep",
+      "name": "sleep",
+      "path": "/bin/sleep",
+      "pid": 29127,
+      "user": "user",
+      "user_id": 504
+    },
+    "last_exit": null
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "block:01a22338-3269-7c9a-a303-6ad36ef84e0b": {
+    "records": [],
+    "child": null,
+    "last_exit": {
+      "error": "exit status 3",
+      "exit_code": 3
+    }
+  }
+}
