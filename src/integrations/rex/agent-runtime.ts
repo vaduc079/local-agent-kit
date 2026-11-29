@@ -2,7 +2,7 @@ import { Effect, Layer, Stream } from "effect"
 import { agentError, type AgentError } from "../../agent/domain/errors.js"
 import type { RuntimeInfo } from "../../agent/domain/model.js"
 import { type Gone, Runtime } from "../../agent/Runtime.js"
-import { RexClient, type RexError } from "./client.js"
+import { RexClient, type RexError } from "./RexClient.js"
 
 const toAgentError = (e: RexError): AgentError => {
   switch (e.kind) {

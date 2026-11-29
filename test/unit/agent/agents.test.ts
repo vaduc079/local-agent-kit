@@ -7,7 +7,7 @@ import type { RexRead } from "../../../src/agent/domain/derive-state.js"
 import type { RexSnapshot } from "../../../src/agent/domain/model.js"
 import { Harnesses } from "../../../src/agent/Harness.js"
 import { Runtime, type RuntimeShape } from "../../../src/agent/Runtime.js"
-import { makeFakeRuntime, type RuntimeScript } from "../../support/FakeRuntime.js"
+import { makeFakeRuntime, type RuntimeScript } from "../../support/fake-runtime.js"
 
 const CALLER = { name: "rex", session: "session:C", window: "window:C", block: "block:C" } as const
 const AT = { name: "rex", session: "session:S", window: "window:W", block: "block:B" } as const

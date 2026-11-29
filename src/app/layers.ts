@@ -3,7 +3,7 @@ import type { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import { agentError, type AgentError } from "../agent/domain/errors.js"
 import type { Runtime } from "../agent/Runtime.js"
 import { rexRuntimeLayer } from "../integrations/rex/agent-runtime.js"
-import { rexClientLayer } from "../integrations/rex/client.js"
+import { rexClientLayer } from "../integrations/rex/RexClient.js"
 
 export interface DetectedRuntime {
   /** The caller's own id in this runtime; `new` locates its session from it. */

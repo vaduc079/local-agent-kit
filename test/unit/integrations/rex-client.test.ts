@@ -3,7 +3,7 @@ import { afterEach, describe, expect, vi } from "vitest"
 import { it } from "@effect/vitest"
 import { NodeServices } from "@effect/platform-node"
 import { Deferred, Effect, Fiber, Layer, Schedule, Stream } from "effect"
-import { RexClient, type RexClientShape, rexClientLayer } from "../../../src/integrations/rex/client.js"
+import { RexClient, type RexClientShape, rexClientLayer } from "../../../src/integrations/rex/RexClient.js"
 import type { Observation } from "../../../src/shared/rex-wire.js"
 import { type FakeResponse, installFakeRex } from "../../support/fake-rex.js"
 

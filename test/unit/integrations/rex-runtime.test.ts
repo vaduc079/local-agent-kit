@@ -3,8 +3,8 @@ import { it } from "@effect/vitest"
 import { Effect, Layer, Stream } from "effect"
 import { Runtime } from "../../../src/agent/Runtime.js"
 import { rexRuntimeLayer } from "../../../src/integrations/rex/agent-runtime.js"
-import { RexError, type RexClientShape } from "../../../src/integrations/rex/client.js"
-import { makeFakeRexClient } from "../../support/FakeRexClient.js"
+import { RexError, type RexClientShape } from "../../../src/integrations/rex/RexClient.js"
+import { makeFakeRexClient } from "../../support/fake-rex-client.js"
 
 const AT = { name: "rex", session: "session:S", window: "window:W", block: "block:B" } as const
 

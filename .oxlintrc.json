@@ -1,6 +1,7 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["typescript", "import", "oxc", "eslint", "unicorn", "node"],
+  "jsPlugins": ["./lint/naming-plugin.ts"],
   "categories": {
     "correctness": "error",
     "suspicious": "error",
@@ -20,6 +21,10 @@
     ]
   },
   "overrides": [
+    {
+      "files": ["src/**", "test/**"],
+      "rules": { "naming/file-name": "error" }
+    },
     {
       "files": ["test/**"],
       "rules": { "eslint/no-console": "off" }

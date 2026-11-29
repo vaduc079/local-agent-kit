@@ -6,7 +6,7 @@ import { agentError } from "../../../src/agent/domain/errors.js"
 import type { Observation, RuntimeInfo, WaitInput } from "../../../src/agent/domain/model.js"
 import { wait, type WaitDone } from "../../../src/agent/wait.js"
 import { formatTimestamp } from "../../../src/shared/time.js"
-import { makeFakeRuntime, type RuntimeScript, type WatchScript } from "../../support/FakeRuntime.js"
+import { makeFakeRuntime, type RuntimeScript, type WatchScript } from "../../support/fake-runtime.js"
 
 const AT: RuntimeInfo = { name: "rex", session: "session:S", window: "window:W", block: "block:B" }
 const ID = "block:B"
