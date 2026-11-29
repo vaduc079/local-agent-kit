@@ -32,7 +32,7 @@ const command = (step: Extract<NextStep, { _tag: "Run" }>): string => {
   }
 }
 
-export const renderHint = (step: NextStep): ReadonlyArray<string> =>
+const renderHint = (step: NextStep): ReadonlyArray<string> =>
   step._tag === "Say" ? [step.text] : [step.text, command(step)]
 
 const callResult = (isError: boolean, payload: object) =>

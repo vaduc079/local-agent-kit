@@ -1,7 +1,7 @@
 import { Effect, Layer, Stream } from "effect"
 import { RexClient, type RexClientShape, type RexError } from "../../src/integrations/rex/RexClient.js"
 
-export interface RexCall {
+interface RexCall {
   readonly method: keyof RexClientShape
   readonly args: ReadonlyArray<unknown>
 }

@@ -27,12 +27,12 @@ export interface RuntimeScript {
   readonly close?: ReadonlyArray<Step<void>>
 }
 
-export interface RuntimeCall {
+interface RuntimeCall {
   readonly method: keyof RuntimeShape
   readonly args: ReadonlyArray<unknown>
 }
 
-export interface WatchRecord {
+interface WatchRecord {
   /** True once the stream's scope closed (end, failure or interruption). */
   closed: boolean
 }

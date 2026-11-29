@@ -5,7 +5,7 @@ import { isBlockedKind, type BlockedKind, type RexRecord, type RexSnapshot, type
 /** One block's read: a `read-state.lua` snapshot, or gone (Rex `not_found` / `session_not_found`). */
 export type RexRead = RexSnapshot | { readonly gone: true }
 
-export interface RootView {
+interface RootView {
   readonly state: State
   /** Epoch µs. */
   readonly at: number

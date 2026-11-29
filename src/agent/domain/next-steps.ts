@@ -13,7 +13,7 @@ export type NextStep =
     }
   | { readonly _tag: "Say"; readonly text: string }
 
-export type WaitResult =
+type WaitResult =
   | { readonly status: "timed_out"; readonly since: string | null }
   | {
       readonly status: "woke"

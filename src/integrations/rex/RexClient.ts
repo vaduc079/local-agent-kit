@@ -8,14 +8,14 @@ export class RexError extends Data.TaggedError("RexError")<{
   readonly message: string
 }> {}
 
-export type ReadResult = RexSnapshot | { readonly gone: true }
+type ReadResult = RexSnapshot | { readonly gone: true }
 
-export interface BlockLocation {
+interface BlockLocation {
   readonly session_id: string
   readonly window_id: string
 }
 
-export interface WindowNewInput {
+interface WindowNewInput {
   readonly session: string
   readonly cwd: string
   readonly label: string

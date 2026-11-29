@@ -7,7 +7,7 @@ export interface Gone {
   readonly gone: true
 }
 
-export interface LaunchInput {
+interface LaunchInput {
   /** The caller's session, from `locate`. */
   readonly session: string
   readonly cwd: string

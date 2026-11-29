@@ -1,0 +1,11 @@
+{
+  "$schema": "https://unpkg.com/knip@6.47.0/schema.json",
+  "entry": ["src/bin.ts"],
+  "project": ["src/**/*.ts", "test/**/*.{ts,mjs}", "lint/**/*.ts"],
+  "ignore": ["test/support/fake-rex.mjs"],
+  "ignoreBinaries": ["rex", "lua"],
+  "ignoreDependencies": ["@effect/language-service"],
+  "ignoreIssues": {
+    "src/agent/Harness.ts": ["types"]
+  }
+}
