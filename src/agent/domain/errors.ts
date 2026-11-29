@@ -1,4 +1,5 @@
 import { Data, Schema } from "effect"
+import { nextSteps, type ErrorOutcome, type NextStep } from "./next-steps.js"
 
 export const ERROR_CODES = [
   "INVALID_ARGUMENT",
@@ -39,16 +40,18 @@ export type ErrorPayload = typeof ErrorPayload.Type
 export class AgentError extends Data.TaggedError("AgentError")<{
   readonly code: ErrorCode
   readonly message: string
-  readonly hints: ReadonlyArray<string>
+  /** Typed next steps; an entry point renders them into the wire `hints`. */
+  readonly next: ReadonlyArray<NextStep>
 }> {
   get exit(): number {
     return cliExit(this.code)
   }
-  get payload(): ErrorPayload {
-    return { code: this.code, message: this.message, hints: this.hints }
+  /** The wire payload, with `next` rendered by the entry point's renderer. */
+  payload(render: (step: NextStep) => string): ErrorPayload {
+    return { code: this.code, message: this.message, hints: this.next.map(render) }
   }
 }
 
-/** Build an error; `hints` defaults to none. The entry point renders next steps into `hints`. */
-export const agentError = (code: ErrorCode, message: string, hints: ReadonlyArray<string> = []): AgentError =>
-  new AgentError({ code, message, hints })
+/** Build the error from its outcome: the core computes `next` once, here. */
+export const agentError = (outcome: ErrorOutcome, message: string): AgentError =>
+  new AgentError({ code: outcome.code, message, next: nextSteps({ _tag: "Error", error: outcome }) })

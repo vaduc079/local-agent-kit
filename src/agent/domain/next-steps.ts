@@ -1,4 +1,4 @@
-import type { BlockedKind, State, WaitOutput } from "./model.js"
+import type { BlockedKind, State, WaitOutput, WaitReason } from "./model.js"
 
 /** Typed next step (§5). Entry points render it: CLI syntax in `agent/cli.ts`, MCP in `agent/mcp.ts`. */
 export type NextStep =
@@ -69,7 +69,7 @@ const finishedSteps = (id: string): ReadonlyArray<NextStep> => [
 /** A lifecycle state seen by `wait` (as the woken reason) or by `inspect`. */
 const stateSteps = (
   id: string,
-  state: string,
+  state: WaitReason | State,
   kind: BlockedKind | undefined,
   stateAt: string | null,
   exitCode: number | undefined,
@@ -83,7 +83,9 @@ const stateSteps = (
       return blockedSteps(id, kind, stateAt)
     case "exited":
       return exitedSteps(id, exitCode)
-    default:
+    case "idle":
+    case "working":
+    case "closed":
       return []
   }
 }
