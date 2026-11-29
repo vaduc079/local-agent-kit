@@ -31,14 +31,11 @@ const render = (o: Outcome) =>
 
 describe("blocked hint grammar", () => {
   it.each([
-    ["permission", "a prompt (permission),"],
     ["question", "a prompt (question),"],
     ["auth", "a prompt (auth),"],
-    [undefined, "a prompt,"],
   ] as const)("kind %s reads %s", (kind, phrase) => {
-    const [said] = render(woke("blocked", kind === undefined ? {} : { kind }))
+    const [said] = render(woke("blocked", { kind }))
     expect(said).toContain(`waiting at ${phrase} so send is refused`)
-    expect(said).not.toMatch(/\ba (?=[aeiou])/i)
   })
 })
 

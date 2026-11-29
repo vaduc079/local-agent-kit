@@ -111,8 +111,8 @@ describe("--timeout duration", () => {
   it("publishes the timeout default and the timestamp formats in the JSON Schemas", () => {
     const wait = Schema.toJsonSchemaDocument(M.WaitInput).schema as any
     expect(wait.properties.timeout.description).toContain("Defaults to 2h")
-    expect(wait.properties.timeout.examples).toContain("2h")
-    expect(wait.properties.since.description).toContain("UTC offset")
+    expect(wait.properties.timeout.default).toBe("2h")
+    expect(wait.properties.since.description).toContain("±HH:MM")
     expect(wait.required).not.toContain("timeout")
     const send = Schema.toJsonSchemaDocument(M.SendOutput).schema as any
     expect(send.properties.since.description).toContain("YYYY-MM-DDTHH:MM:SS.ffffffZ")

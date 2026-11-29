@@ -10,7 +10,7 @@ import { codexHarness } from "../../../src/integrations/codex/agent-harness.js"
 import { piHarness } from "../../../src/integrations/pi/agent-harness.js"
 
 describe("start argv", () => {
-  it("claude", () => {
+  it("claude puts a dash-leading prompt after --", () => {
     expect(claudeHarness.start({ model: "opus", prompt: "-n --flag  x" })).toMatchInlineSnapshot(`
       [
         "claude",
@@ -23,7 +23,7 @@ describe("start argv", () => {
       ]
     `)
   })
-  it("codex", () => {
+  it("codex puts a dash-leading prompt after --", () => {
     expect(codexHarness.start({ model: "gpt-5", prompt: "-n --flag  x" })).toMatchInlineSnapshot(`
       [
         "codex",
@@ -34,14 +34,6 @@ describe("start argv", () => {
         "-n --flag  x",
       ]
     `)
-  })
-  it.each([
-    ["claude", claudeHarness],
-    ["codex", codexHarness],
-  ] as const)("%s puts a dash-leading prompt after -- as the last argument", (_, harness) => {
-    const argv = harness.start({ model: "m", prompt: "-say pong" })
-    expect(argv.slice(-2)).toEqual(["--", "-say pong"])
-    expect(argv.indexOf("--")).toBe(argv.lastIndexOf("--"))
   })
   it("pi passes provider/model through", () => {
     expect(piHarness.start({ model: "anthropic/claude-opus-5-5", prompt: "hi" })).toMatchInlineSnapshot(`

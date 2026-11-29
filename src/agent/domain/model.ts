@@ -76,6 +76,7 @@ export const TimeoutArg = Schema.String.check(Schema.isPattern(/^[1-9][0-9]{0,9}
   .annotate({
     description: `How long \`wait\` blocks before returning status "timed_out": a positive integer and a unit (ms, s, m, h, d). Defaults to ${DEFAULT_TIMEOUT}.`,
     examples: ["90s", "30m", "2h"],
+    default: DEFAULT_TIMEOUT,
   })
   .pipe(
     Schema.decodeTo(
