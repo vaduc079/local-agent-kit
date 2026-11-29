@@ -1,0 +1,276 @@
+import { join } from "node:path"
+import { afterEach, describe, expect, vi } from "vitest"
+import { it } from "@effect/vitest"
+import { NodeServices } from "@effect/platform-node"
+import { Effect, Fiber, Layer, Schedule, Stream } from "effect"
+import { RexClient, type RexClientShape, rexClientLayer } from "../../../src/integrations/rex/client.js"
+import { type FakeResponse, installFakeRex } from "../../support/fake-rex.js"
+
+const AUTOSTART = "--autostart=false"
+const SRC = join(import.meta.dirname, "../../../src/integrations/rex")
+
+const live = rexClientLayer.pipe(Layer.provide(NodeServices.layer))
+
+/** Runs `use` against the live client with a fake `rex` replaying `responses`. */
+const withRex = <A, E>(responses: ReadonlyArray<FakeResponse>, use: (rex: RexClientShape) => Effect.Effect<A, E>) =>
+  Effect.gen(function* () {
+    const fake = installFakeRex(responses)
+    const rex = yield* RexClient
+    const result = yield* use(rex)
+    return { result, calls: fake.calls() }
+  }).pipe(Effect.provide(live))
+
+const SNAPSHOT = {
+  records: [{ state: "working", updated_at: "2026-11-29T01:00:00.000000Z" }],
+  child: null,
+  last_exit: null,
+}
+
+afterEach(() => vi.unstubAllEnvs())
+
+describe("RexClient commands", () => {
+  it.live("blockInspect asks for the block's session and window, scoped by the block id", () =>
+    Effect.gen(function* () {
+      const { result, calls } = yield* withRex(
+        [{ stdout: '{"session_id":"session:S","block":{"window_id":"window:W"}}' }],
+        (rex) => rex.blockInspect("block:B"),
+      )
+      expect(result).toEqual({ session_id: "session:S", window_id: "window:W" })
+      expect(calls.map((c) => c.argv)).toEqual([[AUTOSTART, "block", "inspect", "-s", "block:B", "block:B", "--json"]])
+    }),
+  )
+
+  it.live("windowNew starts the window unfocused and returns its first block", () =>
+    Effect.gen(function* () {
+      const { result, calls } = yield* withRex(
+        [{ stdout: '{"window_id":"window:W","block_ids":["block:N","block:M"]}' }],
+        (rex) => rex.windowNew({ session: "session:S", cwd: "/work", label: "task", argv: ["pi", "--model", "x"] }),
+      )
+      expect(result).toEqual({ window_id: "window:W", block_id: "block:N" })
+      expect(calls.map((c) => c.argv)).toEqual([
+        [
+          AUTOSTART,
+          "window",
+          "new",
+          "-s",
+          "session:S",
+          "--focus=false",
+          "--keep-open",
+          "--interactive",
+          "--json",
+          "-c",
+          "/work",
+          "task",
+          "--",
+          "pi",
+          "--model",
+          "x",
+        ],
+      ])
+    }),
+  )
+
+  it.live("muteWindow mutes on the apps that show the session, and only those", () =>
+    Effect.gen(function* () {
+      const clients = {
+        clients: [
+          { client_id: "client:shows", info: { kind: "app" }, session_ids: ["session:S"] },
+          { client_id: "client:other", info: { kind: "app" }, session_ids: ["session:T"] },
+          { client_id: "client:cli", info: { kind: "cli" }, session_ids: ["session:S"] },
+          { client_id: "client:none", info: { kind: "app" } },
+        ],
+      }
+      const { calls } = yield* withRex([{ stdout: JSON.stringify(clients) }, {}], (rex) =>
+        rex.muteWindow("session:S", "window:W"),
+      )
+      expect(calls.map((c) => c.argv)).toEqual([
+        [AUTOSTART, "client", "ls", "--json"],
+        [AUTOSTART, "-C", "client:shows", "do", "client.tab.mute", "muted=true", "window_id=window:W"],
+      ])
+    }),
+  )
+
+  it.live("sendText sends dash-leading text on stdin, never in argv", () =>
+    Effect.gen(function* () {
+      const { calls } = yield* withRex([{}], (rex) => rex.sendText("session:S", "block:B", "-n --flag"))
+      expect(calls).toEqual([{ argv: [AUTOSTART, "send", "-s", "session:S", "-b", "block:B"], stdin: "-n --flag" }])
+    }),
+  )
+
+  it.live("sendText wraps multi-line text in bracketed paste", () =>
+    Effect.gen(function* () {
+      const { calls } = yield* withRex([{}], (rex) => rex.sendText("session:S", "block:B", "one\ntwo"))
+      expect(calls[0]?.stdin).toBe("\u001b[200~one\ntwo\u001b[201~")
+    }),
+  )
+
+  it.live("sendKey and blockClose name their target", () =>
+    Effect.gen(function* () {
+      const { calls } = yield* withRex([{}], (rex) =>
+        Effect.andThen(rex.sendKey("session:S", "block:B", "enter"), rex.blockClose("block:B")),
+      )
+      expect(calls.map((c) => c.argv)).toEqual([
+        [AUTOSTART, "send-key", "-s", "session:S", "-b", "block:B", "enter"],
+        [AUTOSTART, "block", "close", "-s", "block:B", "block:B"],
+      ])
+    }),
+  )
+})
+
+describe("RexClient exit codes", () => {
+  it.live.each([
+    { exit: 3, kind: "not_found" },
+    { exit: 4, kind: "unavailable" },
+    { exit: 1, kind: "failed" },
+  ] as const)("exit $exit is $kind", ({ exit, kind }) =>
+    Effect.gen(function* () {
+      const { result } = yield* withRex([{ exit, stderr: "boom\n" }], (rex) =>
+        Effect.flip(rex.sendKey("session:S", "block:B", "enter")),
+      )
+      expect({ kind: result.kind, message: result.message }).toEqual({ kind, message: `rex exited ${exit}: boom` })
+    }),
+  )
+})
+
+const read = (stdout: string) =>
+  withRex([{ stdout }], (rex) => rex.readState("session:S", "block:B")).pipe(Effect.map((r) => r.result))
+
+describe("RexClient.readState", () => {
+  it.live("runs read-state.lua for the one block", () =>
+    Effect.gen(function* () {
+      const { calls } = yield* withRex([{ stdout: '{"block:B":{"gone":true}}' }], (rex) =>
+        rex.readState("session:S", "block:B"),
+      )
+      expect(calls.map((c) => c.argv)).toEqual([
+        [
+          AUTOSTART,
+          "do",
+          "-s",
+          "session:S",
+          "-b",
+          "block:B",
+          join(SRC, "read-state.lua"),
+          "--args",
+          '{"blocks":[{"session":"session:S","block":"block:B"}]}',
+        ],
+      ])
+    }),
+  )
+
+  it.live("returns a live entry", () =>
+    Effect.gen(function* () {
+      expect(yield* read(JSON.stringify({ "block:B": SNAPSHOT }))).toEqual(SNAPSHOT)
+    }),
+  )
+
+  it.live("returns gone for a gone entry", () =>
+    Effect.gen(function* () {
+      expect(yield* read('{"block:B":{"gone":true}}')).toEqual({ gone: true })
+    }),
+  )
+
+  it.live("fails on an error entry, naming its code", () =>
+    Effect.gen(function* () {
+      const e = yield* Effect.flip(read('{"block:B":{"error":{"code":"internal","message":"bad"}}}'))
+      expect({ kind: e.kind, message: e.message }).toEqual({ kind: "failed", message: "read-state.lua: internal: bad" })
+    }),
+  )
+
+  it.live("fails when the block's key is missing", () =>
+    Effect.gen(function* () {
+      const e = yield* Effect.flip(read('{"block:OTHER":{"gone":true}}'))
+      expect({ kind: e.kind, message: e.message }).toEqual({
+        kind: "failed",
+        message: "read-state.lua returned no entry for block:B",
+      })
+    }),
+  )
+
+  it.live("fails with the raw stdout when it is not JSON", () =>
+    Effect.gen(function* () {
+      const e = yield* Effect.flip(read("not json"))
+      expect(e.kind).toBe("failed")
+      expect(e.message).toContain("stdout: not json")
+    }),
+  )
+})
+
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+const until = (condition: () => boolean) =>
+  Effect.suspend(() => (condition() ? Effect.void : Effect.fail("not yet"))).pipe(
+    Effect.retry({ times: 100, schedule: Schedule.spaced("20 millis") }),
+  )
+
+describe("RexClient.watchBlock", () => {
+  const watch = Effect.gen(function* () {
+    const rex = yield* RexClient
+    return yield* Stream.runCollect(rex.watchBlock("session:S", "block:B"))
+  })
+
+  it.live("runs wait-agent.lua and emits its lines until rex exits 0", () =>
+    Effect.gen(function* () {
+      const fake = installFakeRex([
+        {
+          stdout: `${JSON.stringify({ type: "snapshot", ...SNAPSHOT })}\n{"type":"exited","exit_code":5}\n{"type":"closed"}\n`,
+        },
+      ])
+      const lines = yield* watch
+      expect(lines).toEqual([{ type: "snapshot", ...SNAPSHOT }, { type: "exited", exit_code: 5 }, { type: "closed" }])
+      expect(fake.calls().map((c) => c.argv)).toEqual([
+        [
+          AUTOSTART,
+          "do",
+          "--fail-fast",
+          "-s",
+          "session:S",
+          "-b",
+          "block:B",
+          join(SRC, "wait-agent.lua"),
+          "--args",
+          '{"session":"session:S","block":"block:B"}',
+        ],
+      ])
+    }).pipe(Effect.provide(live)),
+  )
+
+  it.live("fails not_found when rex exits 3", () =>
+    Effect.gen(function* () {
+      installFakeRex([{ exit: 3 }])
+      expect((yield* Effect.flip(watch)).kind).toBe("not_found")
+    }).pipe(Effect.provide(live)),
+  )
+
+  it.live("fails on a line that is not an observation", () =>
+    Effect.gen(function* () {
+      installFakeRex([{ stdout: '{"type":"nope"}\n' }])
+      expect((yield* Effect.flip(watch)).kind).toBe("failed")
+    }).pipe(Effect.provide(live)),
+  )
+
+  it.live("kills rex when the watch is interrupted", () =>
+    Effect.gen(function* () {
+      const fake = installFakeRex([{ stdout: '{"type":"closed"}\n', hang: true }])
+      const fiber = yield* Effect.forkChild(watch)
+      const pidFile = () => {
+        try {
+          return fake.pid()
+        } catch {
+          return undefined
+        }
+      }
+      yield* until(() => pidFile() !== undefined)
+      const pid = pidFile()!
+      expect(alive(pid)).toBe(true)
+      yield* Fiber.interrupt(fiber)
+      yield* until(() => !alive(pid))
+    }).pipe(Effect.provide(live)),
+  )
+})

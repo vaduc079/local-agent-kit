@@ -22,6 +22,8 @@
           "effect/cli",
           "@effect/platform-node/NodeServices",
           "@effect/platform-node/NodeRuntime",
+          "effect/process/ChildProcess",
+          "effect/process/ChildProcessSpawner",
           "@effect/vitest#it"
         ],
         "diagnosticSeverity": {
