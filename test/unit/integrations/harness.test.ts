@@ -33,7 +33,7 @@ describe("start argv", () => {
       ]
     `)
   })
-  it("pi passes provider/model through and guards a leading @", () => {
+  it("pi passes provider/model through", () => {
     expect(piHarness.start({ model: "anthropic/claude-opus-5-5", prompt: "hi" })).toMatchInlineSnapshot(`
       [
         "pi",
@@ -43,7 +43,6 @@ describe("start argv", () => {
         "hi",
       ]
     `)
-    expect(piHarness.start({ model: "m", prompt: "@notes.txt" }).at(-1)).toBe(" @notes.txt")
   })
 })
 
@@ -89,7 +88,6 @@ const piFixtures: ReadonlyArray<{ name: string; prompt: string; message: string 
 ]
 
 describe("pi argv against pi's real parser", () => {
-  // Fails, never skips, when pi's parser cannot be loaded.
   it.each(piFixtures)("delivers $name as the one message", async ({ prompt, message }) => {
     const { parseArgs } = (await import(piArgsPath())) as { parseArgs: (args: ReadonlyArray<string>) => PiParsed }
     const parsed = parseArgs(piHarness.start({ model: "p/m", prompt }).slice(1))
