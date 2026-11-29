@@ -16,7 +16,6 @@ export const isBlockedKind = Schema.is(BlockedKind)
 
 /** The runtime's own id (a Rex block id such as `block:01a2…`); lak adds no prefix (§2). */
 const AgentId = NonEmpty
-type AgentId = typeof AgentId.Type
 
 export const RuntimeInfo = Schema.Struct({
   name: Schema.Literal("rex"),
@@ -27,7 +26,6 @@ export const RuntimeInfo = Schema.Struct({
 export type RuntimeInfo = typeof RuntimeInfo.Type
 
 const Hints = Schema.Array(Schema.String)
-type Hints = typeof Hints.Type
 
 export const NewInput = Schema.Struct({
   harness: Harness,
