@@ -1,11 +1,20 @@
 #!/usr/bin/env node
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
-import { Effect } from "effect"
+import { Effect, Result } from "effect"
 import { Command } from "effect/cli"
+import { agentCommand, runCli } from "./agent/cli.js"
+import { appLayer, detectRuntime } from "./app/layers.js"
 import { serveMcp } from "./mcp/server.js"
 
-const mcp = Command.make("mcp", {}, () => serveMcp(process.env))
+const detected = Result.map(detectRuntime(process.env), (d) => ({ callerId: d.callerId, layer: appLayer(d) }))
 
-const lak = Command.make("lak").pipe(Command.withSubcommands([mcp]))
+// Effect's only startup failure is invalid server config (cache hints, skills), so it is a bug, not a CLI error.
+const mcp = Command.make("mcp", {}, () => serveMcp(process.env).pipe(Effect.orDie))
 
-lak.pipe(Command.run({ version: "0.0.0" }), Effect.provide(NodeServices.layer), NodeRuntime.runMain)
+const lak = Command.make("lak").pipe(Command.withSubcommands([agentCommand(detected), mcp]))
+
+runCli(lak, process.argv.slice(2)).pipe(
+  Effect.flatMap((code) => Effect.sync(() => (process.exitCode = code))),
+  Effect.provide(NodeServices.layer),
+  NodeRuntime.runMain,
+)
