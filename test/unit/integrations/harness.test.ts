@@ -46,7 +46,6 @@ describe("start argv", () => {
   })
 })
 
-/** pi's installed `args.js`: the managed install that the `pi` on PATH (else ~/.pi/agent) points at. */
 const piArgsPath = (): string => {
   const onPath = spawnSync("sh", ["-c", "command -v pi"], { encoding: "utf8" }).stdout.trim()
   const agentDir = onPath === "" ? join(homedir(), ".pi", "agent") : dirname(dirname(realpathSync(onPath)))
