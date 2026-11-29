@@ -14,9 +14,7 @@ import {
 } from "./domain/model.js"
 import type { NextStep } from "./domain/next-steps.js"
 
-/** What every tool call needs once a runtime is detected. */
 export interface Caller {
-  /** The caller's own id (`detectRuntime`); `agent_new` opens its window in the caller's session. */
   readonly callerId: string
   readonly agents: AgentsShape
 }
@@ -34,7 +32,6 @@ const command = (step: Extract<NextStep, { _tag: "Run" }>): string => {
   }
 }
 
-/** MCP hint renderer: a Say step is its text; a Run step is its text, then the command alone. */
 export const renderHint = (step: NextStep): ReadonlyArray<string> =>
   step._tag === "Say" ? [step.text] : [step.text, command(step)]
 
@@ -49,12 +46,12 @@ const callResult = (isError: boolean, payload: object) =>
 const jsonSchema = (schema: Schema.Top) => ({ ...Schema.toJsonSchemaDocument(schema).schema, type: "object" as const })
 
 const tool =
-  <I extends Schema.Top, O extends Schema.Top & { readonly Type: { readonly hints: unknown } }>(
+  <I, O extends { readonly hints: unknown }>(
     name: string,
     description: string,
-    input: I & Schema.Decoder<I["Type"]>,
-    output: O,
-    run: (caller: Caller, input: I["Type"]) => Effect.Effect<WithNext<O["Type"]>, AgentError>,
+    input: Schema.Decoder<I>,
+    output: Schema.Schema<O>,
+    run: (caller: Caller, input: I) => Effect.Effect<WithNext<O>, AgentError>,
   ) =>
   (caller: Result.Result<Caller, AgentError>) => ({
     tool: new McpSchema.Tool({
@@ -111,7 +108,6 @@ const TOOLS = [
   ),
 ]
 
-/** Registers the four `agent_*` tools. A failed detection makes every call return that error. */
 export const agentTools = (caller: Result.Result<Caller, AgentError>): Layer.Layer<never, never, McpServer.McpServer> =>
   Layer.effectDiscard(
     Effect.gen(function* () {

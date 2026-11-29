@@ -8,13 +8,12 @@ import { appLayer, detectRuntime } from "../app/layers.js"
 const INSTRUCTIONS =
   "local-agent-kit starts CLI agents (claude, codex, pi) in Rex panes and reports their lifecycle: idle, working, done, blocked, error, exited, closed. It keeps no records: keep the ids you get. It never reads what an agent produced; check that yourself. To be woken when an agent needs you, run `lak agent wait <id> --since <since>` as a background shell command, one per agent, and end your turn. A wait returns when an agent shows a new lifecycle state, not when your message is answered. Only one party should type into an agent at a time. Every result has hints with the next useful calls."
 
-/** The stdio MCP server for one caller, or for a failed detection. */
 export const mcpServer = (caller: Result.Result<Caller, AgentError>) =>
   McpServer.layerStdio({
     name: "lak",
     version: "0.0.0",
     instructions: INSTRUCTIONS,
-    protocols: [McpProtocol.v2025_11_25, McpProtocol.v2025_06_18, McpProtocol.v2025_03_26, McpProtocol.v2024_11_05],
+    protocols: [McpProtocol.v2025_11_25, McpProtocol.v2025_06_18],
     registrations: agentTools(caller),
   })
 

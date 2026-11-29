@@ -22,21 +22,23 @@ const inRex = (methods: Partial<AgentsShape>) =>
   Result.succeed<Caller>({ callerId: "block:C", agents: stubAgents(methods) })
 const outsideRex = Result.map(detectRuntime({}), () => ({ callerId: "", agents: stubAgents({}) }))
 
-const INITIALIZE = [
-  {
-    jsonrpc: "2.0",
-    id: 0,
-    method: "initialize",
-    params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "0" } },
-  },
-  { jsonrpc: "2.0", method: "notifications/initialized" },
-]
-
-/** Pipes `initialize` (id 0) and `request` (id 1) through the stdio server; returns each result by id. */
-const exchange = (caller: Result.Result<Caller, ReturnType<typeof agentError>>, request: object) =>
+const exchange = (
+  caller: Result.Result<Caller, ReturnType<typeof agentError>>,
+  request: object,
+  protocolVersion = "2025-11-25",
+) =>
   Effect.gen(function* () {
     const out: Array<string> = []
-    const lines = [...INITIALIZE, { jsonrpc: "2.0", id: 1, ...request }]
+    const lines = [
+      {
+        jsonrpc: "2.0",
+        id: 0,
+        method: "initialize",
+        params: { protocolVersion, capabilities: {}, clientInfo: { name: "test", version: "0" } },
+      },
+      { jsonrpc: "2.0", method: "notifications/initialized" },
+      { jsonrpc: "2.0", id: 1, ...request },
+    ]
     const stdio = Stdio.layerTest({
       stdin: Stream.make(lines.map((l) => JSON.stringify(l)).join("\n") + "\n").pipe(Stream.encodeText),
       stdout: () => Sink.forEach((chunk) => Effect.sync(() => out.push(String(chunk)))),
@@ -57,12 +59,13 @@ const exchange = (caller: Result.Result<Caller, ReturnType<typeof agentError>>, 
 const call = (caller: Result.Result<Caller, ReturnType<typeof agentError>>, name: string, args: unknown) =>
   Effect.map(exchange(caller, { method: "tools/call", params: { name, arguments: args } }), (r) => r.get(1))
 
-/** The wire result §5 asks for: the payload as `structuredContent` and as one JSON text block. */
-const wire = (isError: boolean, payload: object) => ({
-  isError,
-  structuredContent: payload,
-  content: [{ type: "text", text: JSON.stringify(payload) }],
-})
+const expectWire = (result: any, isError: boolean, payload: object) => {
+  expect(result.isError).toBe(isError)
+  expect(result.structuredContent).toEqual(payload)
+  expect(result.content).toHaveLength(1)
+  expect(result.content[0].type).toBe("text")
+  expect(JSON.parse(result.content[0].text)).toEqual(payload)
+}
 
 describe("initialize and tools/list", () => {
   it.effect("give the §5 instructions and exactly the four tools with their §5 descriptions and object roots", () =>
@@ -71,6 +74,7 @@ describe("initialize and tools/list", () => {
         "local-agent-kit starts CLI agents (claude, codex, pi) in Rex panes and reports their lifecycle: idle, working, done, blocked, error, exited, closed. It keeps no records: keep the ids you get. It never reads what an agent produced; check that yourself. To be woken when an agent needs you, run `lak agent wait <id> --since <since>` as a background shell command, one per agent, and end your turn. A wait returns when an agent shows a new lifecycle state, not when your message is answered. Only one party should type into an agent at a time. Every result has hints with the next useful calls.",
       )
       const tools: Array<any> = r.get(1).tools
+      expect(tools).toHaveLength(4)
       expect(Object.fromEntries(tools.map((t) => [t.name, t.description]))).toEqual({
         agent_new:
           "Start a CLI agent (claude, codex or pi) with a first prompt in a new Rex window in your session. Returns its id and since. To be woken, run `lak agent wait <id> --since <since>` in the background.",
@@ -83,6 +87,17 @@ describe("initialize and tools/list", () => {
       for (const t of tools) {
         expect([t.name, t.inputSchema.type, t.outputSchema?.type]).toEqual([t.name, "object", "object"])
       }
+    }),
+  )
+
+  it.effect.each([
+    { offered: "2024-11-05", negotiated: "2025-11-25" },
+    { offered: "2025-03-26", negotiated: "2025-11-25" },
+    { offered: "2025-06-18", negotiated: "2025-06-18" },
+  ])("an offer of $offered negotiates $negotiated and keeps every outputSchema", ({ offered, negotiated }) =>
+    Effect.map(exchange(outsideRex, { method: "tools/list" }, offered), (r) => {
+      expect(r.get(0).protocolVersion).toBe(negotiated)
+      expect(r.get(1).tools.map((t: any) => t.outputSchema?.type)).toEqual(["object", "object", "object", "object"])
     }),
   )
 })
@@ -103,7 +118,7 @@ describe("tools/call inside Rex", () => {
     })
     return Effect.map(call(agents, "agent_new", { harness: "pi", model: "m", prompt: "hi" }), (result) => {
       expect(seen).toEqual(["block:C", { harness: "pi", model: "m", prompt: "hi" }])
-      expect(result).toEqual(wire(false, { id: "block:B", runtime: RUNTIME, since: SINCE, hints: [] }))
+      expectWire(result, false, { id: "block:B", runtime: RUNTIME, since: SINCE, hints: [] })
     })
   })
 
@@ -144,13 +159,11 @@ describe("tools/call inside Rex", () => {
       send: ({ id }) => agentError({ code: "NOT_LIVE", id }, "quit"),
     })
     return Effect.map(call(agents, "agent_send", { id: "block:B", message: "hi" }), (result) => {
-      expect(result).toEqual(
-        wire(true, {
-          code: "NOT_LIVE",
-          message: "quit",
-          hints: ["Its CLI has quit. To close the pane, you can run:", 'agent_close {"id":"block:B"}'],
-        }),
-      )
+      expectWire(result, true, {
+        code: "NOT_LIVE",
+        message: "quit",
+        hints: ["Its CLI has quit. To close the pane, you can run:", 'agent_close {"id":"block:B"}'],
+      })
     })
   })
 
