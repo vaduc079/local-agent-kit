@@ -1,6 +1,6 @@
 import { describe, expect } from "vitest"
 import { it } from "@effect/vitest"
-import { Cause, Duration, Effect, Exit, Fiber, Result } from "effect"
+import { Cause, Duration, Effect, Exit, Result } from "effect"
 import { TestClock } from "effect/testing"
 import { agentError } from "../../../src/agent/domain/errors.js"
 import type { Observation, RuntimeInfo, WaitInput } from "../../../src/agent/domain/model.js"
@@ -42,7 +42,6 @@ interface RunOptions {
   readonly input?: Partial<WaitInput>
   /** Moves the wall clock back right after the wait starts; the monotonic clock does not move back. */
   readonly rewind?: Duration.Input
-  /** Advances the TestClock first and requires the wait to still be pending, then `advance` finishes it. */
   readonly before?: Duration.Input
   readonly advance?: Duration.Input
 }
@@ -56,17 +55,14 @@ const run = ({ script, input, rewind, before, advance = "1 second" }: RunOptions
       Effect.provide(fake.layer),
       Effect.forkChild,
     )
-    if (rewind !== undefined) yield* TestClock.setTime(NOW - Duration.toMillis(Duration.fromInputUnsafe(rewind)))
+    if (rewind !== undefined) yield* TestClock.setTime(NOW - Duration.toMillis(rewind))
     if (before !== undefined) {
       yield* TestClock.adjust(before)
       if (fiber.pollUnsafe() !== undefined) return expect.unreachable("wait ended too early")
     }
     yield* TestClock.adjust(advance)
     const exit = fiber.pollUnsafe()
-    if (exit === undefined) {
-      yield* Fiber.interrupt(fiber)
-      return expect.unreachable("wait was still running")
-    }
+    if (exit === undefined) return expect.unreachable("wait was still running")
     expect(fake.watches.map((w) => w.closed)).toEqual(fake.watches.map(() => true))
     return { exit, watches: fake.watches }
   })
@@ -163,19 +159,22 @@ describe("wake", () => {
 })
 
 describe("workingAt", () => {
-  it.effect("keeps workingAt across a restart, so a newer root idle event wakes aborted", () =>
-    Effect.gen(function* () {
-      const { exit } = yield* run({
-        script: {
-          watch: [
-            { events: [snapshot(rec("working", T(1)))], ending: failed },
-            open(snapshot(), status("", "idle", T(2))),
-          ],
-        },
-        advance: "2 seconds",
-      })
-      expect(woke(exit)).toMatchObject({ reason: "aborted", state: "idle", state_at: T(2), since: T(2) })
-    }),
+  it.effect(
+    "keeps since and workingAt across a restart: an old done stays quiet, a newer root idle wakes aborted",
+    () =>
+      Effect.gen(function* () {
+        const { exit } = yield* run({
+          script: {
+            watch: [
+              { events: [snapshot(rec("working", T(1)))], ending: failed },
+              open(snapshot(rec("done", T(1))), status("", "done", T(1)), status("", "idle", T(2))),
+            ],
+          },
+          input: { since: T(1) },
+          advance: "2 seconds",
+        })
+        expect(woke(exit)).toMatchObject({ reason: "aborted", state: "idle", state_at: T(2), since: T(2) })
+      }),
   )
 
   it.effect("keeps the newest workingAt when a restart reads an older root working snapshot", () =>
@@ -255,6 +254,24 @@ describe("outage budget", () => {
     }),
   )
 
+  it.effect("a restarted watch up only 29 s before failing does not reset the budget", () =>
+    Effect.gen(function* () {
+      const { exit, watches } = yield* run({
+        script: {
+          watch: [
+            { events: [], ending: failed },
+            { events: [snapshot(rec("working", T(1))), { delay: "29 seconds" }], ending: failed },
+            open(snapshot(rec("done", T(2)))),
+          ],
+        },
+        before: "29 seconds",
+        advance: "1 second",
+      })
+      expect(failure(exit).code).toBe("RUNTIME_ERROR")
+      expect(watches).toHaveLength(2)
+    }),
+  )
+
   it.effect("a healthy restart that stays quiet past the original budget does not fail, and wakes later", () =>
     Effect.gen(function* () {
       const { exit } = yield* run({
@@ -324,7 +341,8 @@ describe("deadline", () => {
       const { exit, watches } = yield* run({
         script: { watch: [open()] },
         input: { timeout: Duration.seconds(10) },
-        advance: "10 seconds",
+        before: "9 seconds",
+        advance: "1 second",
       })
       expect(watches).toHaveLength(1)
       expect(timedOut(exit)).toMatchObject({ reason: null, state: null, state_at: null, since: null })
@@ -368,7 +386,7 @@ describe("deadline", () => {
         before: "29 seconds",
         advance: "1 second",
       })
-      expect(timedOut(exit).status).toBe("timed_out")
+      timedOut(exit)
     }),
   )
 })
