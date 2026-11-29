@@ -3,10 +3,6 @@ import { ChildProcess } from "effect/process"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import { Observation, RexSnapshot } from "../../shared/rex-wire.js"
 
-/**
- * `not_found`: `rex` exit 3 (no such block or session). `unavailable`: exit 4 (server unreachable).
- * `failed`: anything else, including output that does not decode.
- */
 export class RexError extends Data.TaggedError("RexError")<{
   readonly kind: "not_found" | "unavailable" | "failed"
   readonly message: string
@@ -27,16 +23,14 @@ export interface WindowNewInput {
 }
 
 export interface RexClientShape {
-  /** `rex block inspect -s <id> <id>`: the session and window of a block, also from another session. */
+  /** Finds a block's session and window from its id alone, so also from another session. */
   readonly blockInspect: (id: string) => Effect.Effect<BlockLocation, RexError>
   readonly windowNew: (
     input: WindowNewInput,
   ) => Effect.Effect<{ readonly window_id: string; readonly block_id: string }, RexError>
-  /** Mutes the window's tab on every Rex app showing `session`. */
   readonly muteWindow: (session: string, window: string) => Effect.Effect<void, RexError>
   readonly sendText: (session: string, block: string, text: string) => Effect.Effect<void, RexError>
   readonly sendKey: (session: string, block: string, key: string) => Effect.Effect<void, RexError>
-  /** `rex block close -s <id> <id>`: closes the block, never its window. */
   readonly blockClose: (id: string) => Effect.Effect<void, RexError>
   readonly readState: (session: string, block: string) => Effect.Effect<ReadResult, RexError>
   /** `wait-agent.lua` lines. Exit 0 ends the stream; a failing exit or an undecodable line fails it. */
@@ -53,10 +47,10 @@ const PASTE_END = "\u001b[201~"
 
 const failed = (message: string): RexError => new RexError({ kind: "failed", message })
 
-const exitError = (code: number, stderr: string): RexError =>
+const exitError = (code: number, stderr: string, stdout = ""): RexError =>
   new RexError({
     kind: code === 3 ? "not_found" : code === 4 ? "unavailable" : "failed",
-    message: `rex exited ${code}: ${stderr.trim()}`,
+    message: `rex exited ${code}: ${stderr.trim()}${stdout === "" ? "" : `; stdout: ${stdout}`}`,
   })
 
 const BlockInspect = Schema.Struct({
@@ -109,7 +103,7 @@ export const rexClientLayer: Layer.Layer<RexClient, never, ChildProcessSpawner> 
               concurrency: "unbounded",
             },
           )
-          return code === 0 ? stdout : yield* exitError(code, stderr)
+          return code === 0 ? stdout : yield* exitError(code, stderr, stdout)
         }),
       ).pipe(Effect.mapError((e) => (e._tag === "RexError" ? e : failed(e.message))))
 
@@ -146,7 +140,8 @@ export const rexClientLayer: Layer.Layer<RexClient, never, ChildProcessSpawner> 
           Effect.flatMap(({ clients }) =>
             Effect.forEach(
               clients.filter((c) => c.info.kind === "app" && (c.session_ids ?? []).includes(session)),
-              (c) => exec(["-C", c.client_id, "do", "client.tab.mute", "muted=true", `window_id=${window}`]),
+              (c) =>
+                Effect.ignore(exec(["-C", c.client_id, "do", "client.tab.mute", "muted=true", `window_id=${window}`])),
               { discard: true },
             ),
           ),

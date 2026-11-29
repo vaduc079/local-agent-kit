@@ -15,10 +15,6 @@ export interface LaunchInput {
   readonly argv: ReadonlyArray<string>
 }
 
-/**
- * Where agents run. Domain terms only; every failure is an `AgentError`: `NOT_FOUND` for a missing
- * target, `RUNTIME_UNAVAILABLE` when the runtime is unreachable, `RUNTIME_ERROR` otherwise.
- */
 export interface RuntimeShape {
   /** The block's location from its id alone, or `gone` when the runtime has no such block. */
   readonly locate: (id: string) => Effect.Effect<RuntimeInfo | Gone, AgentError>

@@ -11,7 +11,6 @@ export interface DetectedRuntime {
   readonly layer: Layer.Layer<Runtime, never, ChildProcessSpawner>
 }
 
-/** A non-empty `REX_BLOCK` selects Rex; anything else is `RUNTIME_NOT_DETECTED` (§2). */
 export const detectRuntime = (
   env: Readonly<Record<string, string | undefined>>,
 ): Result.Result<DetectedRuntime, AgentError> => {

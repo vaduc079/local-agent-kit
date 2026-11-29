@@ -13,7 +13,6 @@ export interface FakeResponse {
 
 export interface FakeRex {
   readonly calls: () => ReadonlyArray<{ readonly argv: ReadonlyArray<string>; readonly stdin: string }>
-  /** The pid of the call that hung. */
   readonly pid: () => number
 }
 

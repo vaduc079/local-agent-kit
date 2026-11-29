@@ -4,7 +4,6 @@ import type { Observation, RuntimeInfo } from "../../src/agent/domain/model.js"
 import type { RexRead } from "../../src/agent/domain/derive-state.js"
 import { type Gone, Runtime, type RuntimeShape } from "../../src/agent/Runtime.js"
 
-/** One call's outcome: the value, or an `AgentError` to fail with. */
 export type Step<A> = A | AgentError
 
 /** What one `watch` call does. A `delay` sleeps on the (Test)Clock before the next observation. */
@@ -34,8 +33,6 @@ export interface RuntimeCall {
 }
 
 export interface WatchRecord {
-  /** Observations delivered so far. */
-  readonly delivered: Array<Observation>
   /** True once the stream's scope closed (end, failure or interruption). */
   closed: boolean
 }
@@ -78,15 +75,13 @@ export const makeFakeRuntime = (script: RuntimeScript) => {
         const call = counts.get("watch") ?? 0
         counts.set("watch", call + 1)
         const { events, then } = nth("watch", script.watch, call)
-        const record: WatchRecord = { delivered: [], closed: false }
+        const record: WatchRecord = { closed: false }
         watches.push(record)
         const ending: Stream.Stream<never, AgentError> =
           then === "exit" ? Stream.empty : then === "open" ? Stream.never : Stream.fail(then)
         return Stream.fromIterable(events).pipe(
           Stream.flatMap((e) =>
-            "delay" in e
-              ? Stream.drain(Stream.fromEffect(Effect.sleep(e.delay)))
-              : Stream.succeed(e).pipe(Stream.tap((o) => Effect.sync(() => record.delivered.push(o)))),
+            "delay" in e ? Stream.drain(Stream.fromEffect(Effect.sleep(e.delay))) : Stream.succeed(e),
           ),
           Stream.concat(ending),
           Stream.ensuring(Effect.sync(() => (record.closed = true))),

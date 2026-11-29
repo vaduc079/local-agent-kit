@@ -2,8 +2,9 @@ import { join } from "node:path"
 import { afterEach, describe, expect, vi } from "vitest"
 import { it } from "@effect/vitest"
 import { NodeServices } from "@effect/platform-node"
-import { Effect, Fiber, Layer, Schedule, Stream } from "effect"
+import { Deferred, Effect, Fiber, Layer, Schedule, Stream } from "effect"
 import { RexClient, type RexClientShape, rexClientLayer } from "../../../src/integrations/rex/client.js"
+import type { Observation } from "../../../src/shared/rex-wire.js"
 import { type FakeResponse, installFakeRex } from "../../support/fake-rex.js"
 
 const AUTOSTART = "--autostart=false"
@@ -11,7 +12,6 @@ const SRC = join(import.meta.dirname, "../../../src/integrations/rex")
 
 const live = rexClientLayer.pipe(Layer.provide(NodeServices.layer))
 
-/** Runs `use` against the live client with a fake `rex` replaying `responses`. */
 const withRex = <A, E>(responses: ReadonlyArray<FakeResponse>, use: (rex: RexClientShape) => Effect.Effect<A, E>) =>
   Effect.gen(function* () {
     const fake = installFakeRex(responses)
@@ -19,6 +19,11 @@ const withRex = <A, E>(responses: ReadonlyArray<FakeResponse>, use: (rex: RexCli
     const result = yield* use(rex)
     return { result, calls: fake.calls() }
   }).pipe(Effect.provide(live))
+
+const luaCall = (argv: ReadonlyArray<string>) => ({
+  head: argv.slice(0, -1),
+  args: JSON.parse(argv.at(-1)!) as unknown,
+})
 
 const SNAPSHOT = {
   records: [{ state: "working", updated_at: "2026-11-29T01:00:00.000000Z" }],
@@ -70,6 +75,24 @@ describe("RexClient commands", () => {
     }),
   )
 
+  it.live("windowNew failure with exit 1 keeps both stdout and stderr", () =>
+    Effect.gen(function* () {
+      const { result } = yield* withRex([{ exit: 1, stdout: "partial\n", stderr: "boom\n" }], (rex) =>
+        Effect.flip(rex.windowNew({ session: "session:S", cwd: "/work", label: "task", argv: ["pi"] })),
+      )
+      expect(result.message).toBe("rex exited 1: boom; stdout: partial\n")
+    }),
+  )
+
+  it.live("windowNew keeps the raw stdout when it does not decode", () =>
+    Effect.gen(function* () {
+      const { result } = yield* withRex([{ stdout: "oops" }], (rex) =>
+        Effect.flip(rex.windowNew({ session: "session:S", cwd: "/work", label: "task", argv: ["pi"] })),
+      )
+      expect(result.message).toContain("stdout: oops")
+    }),
+  )
+
   it.live("muteWindow mutes on the apps that show the session, and only those", () =>
     Effect.gen(function* () {
       const clients = {
@@ -86,6 +109,25 @@ describe("RexClient commands", () => {
       expect(calls.map((c) => c.argv)).toEqual([
         [AUTOSTART, "client", "ls", "--json"],
         [AUTOSTART, "-C", "client:shows", "do", "client.tab.mute", "muted=true", "window_id=window:W"],
+      ])
+    }),
+  )
+
+  it.live("muteWindow still tries the next app when one mute fails", () =>
+    Effect.gen(function* () {
+      const clients = {
+        clients: [
+          { client_id: "client:one", info: { kind: "app" }, session_ids: ["session:S"] },
+          { client_id: "client:two", info: { kind: "app" }, session_ids: ["session:S"] },
+        ],
+      }
+      const { calls } = yield* withRex([{ stdout: JSON.stringify(clients) }, { exit: 1 }, {}], (rex) =>
+        rex.muteWindow("session:S", "window:W"),
+      )
+      expect(calls.map((c) => c.argv.slice(1, 3))).toEqual([
+        ["client", "ls"],
+        ["-C", "client:one"],
+        ["-C", "client:two"],
       ])
     }),
   )
@@ -141,19 +183,11 @@ describe("RexClient.readState", () => {
       const { calls } = yield* withRex([{ stdout: '{"block:B":{"gone":true}}' }], (rex) =>
         rex.readState("session:S", "block:B"),
       )
-      expect(calls.map((c) => c.argv)).toEqual([
-        [
-          AUTOSTART,
-          "do",
-          "-s",
-          "session:S",
-          "-b",
-          "block:B",
-          join(SRC, "read-state.lua"),
-          "--args",
-          '{"blocks":[{"session":"session:S","block":"block:B"}]}',
-        ],
-      ])
+      expect(calls).toHaveLength(1)
+      expect(luaCall(calls[0]!.argv)).toEqual({
+        head: [AUTOSTART, "do", "-s", "session:S", "-b", "block:B", join(SRC, "read-state.lua"), "--args"],
+        args: { blocks: [{ session: "session:S", block: "block:B" }] },
+      })
     }),
   )
 
@@ -224,8 +258,9 @@ describe("RexClient.watchBlock", () => {
       ])
       const lines = yield* watch
       expect(lines).toEqual([{ type: "snapshot", ...SNAPSHOT }, { type: "exited", exit_code: 5 }, { type: "closed" }])
-      expect(fake.calls().map((c) => c.argv)).toEqual([
-        [
+      expect(fake.calls()).toHaveLength(1)
+      expect(luaCall(fake.calls()[0]!.argv)).toEqual({
+        head: [
           AUTOSTART,
           "do",
           "--fail-fast",
@@ -235,9 +270,9 @@ describe("RexClient.watchBlock", () => {
           "block:B",
           join(SRC, "wait-agent.lua"),
           "--args",
-          '{"session":"session:S","block":"block:B"}',
         ],
-      ])
+        args: { session: "session:S", block: "block:B" },
+      })
     }).pipe(Effect.provide(live)),
   )
 
@@ -255,22 +290,40 @@ describe("RexClient.watchBlock", () => {
     }).pipe(Effect.provide(live)),
   )
 
-  it.live("kills rex when the watch is interrupted", () =>
+  it.live("delivers the snapshot while rex is alive, and kills rex when interrupted", () =>
     Effect.gen(function* () {
-      const fake = installFakeRex([{ stdout: '{"type":"closed"}\n', hang: true }])
-      const fiber = yield* Effect.forkChild(watch)
-      const pidFile = () => {
-        try {
-          return fake.pid()
-        } catch {
-          return undefined
-        }
-      }
-      yield* until(() => pidFile() !== undefined)
-      const pid = pidFile()!
+      const fake = installFakeRex([
+        {
+          stdout: `${JSON.stringify({ type: "snapshot", ...SNAPSHOT })}\n`,
+          stderr: "listening: unix:///x\n",
+          hang: true,
+        },
+      ])
+      const rex = yield* RexClient
+      const seen = yield* Deferred.make<Observation>()
+      const fiber = yield* Effect.forkChild(
+        Stream.runForEach(rex.watchBlock("session:S", "block:B"), (o) => Deferred.succeed(seen, o)),
+      )
+      expect(yield* Deferred.await(seen)).toEqual({ type: "snapshot", ...SNAPSHOT })
+      const pid = fake.pid()
       expect(alive(pid)).toBe(true)
       yield* Fiber.interrupt(fiber)
       yield* until(() => !alive(pid))
+    }).pipe(Effect.provide(live)),
+  )
+
+  it.live("yields the snapshot, then fails unavailable when the server goes away (exit 4)", () =>
+    Effect.gen(function* () {
+      installFakeRex([
+        { stdout: `${JSON.stringify({ type: "snapshot", ...SNAPSHOT })}\n`, stderr: "listening: unix:///x\n", exit: 4 },
+      ])
+      const rex = yield* RexClient
+      const seen: Array<Observation> = []
+      const e = yield* Effect.flip(
+        Stream.runForEach(rex.watchBlock("session:S", "block:B"), (o) => Effect.sync(() => void seen.push(o))),
+      )
+      expect(seen).toEqual([{ type: "snapshot", ...SNAPSHOT }])
+      expect(e.kind).toBe("unavailable")
     }).pipe(Effect.provide(live)),
   )
 })
