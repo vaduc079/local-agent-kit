@@ -5,7 +5,6 @@ import { Agents, agentsLayer, type AgentsShape } from "../../../src/agent/Agents
 import { agentError } from "../../../src/agent/domain/errors.js"
 import type { RexRead } from "../../../src/agent/domain/derive-state.js"
 import type { RexSnapshot } from "../../../src/agent/domain/model.js"
-import type { NextStep } from "../../../src/agent/domain/next-steps.js"
 import { Harnesses } from "../../../src/agent/Harness.js"
 import { Runtime, type RuntimeShape } from "../../../src/agent/Runtime.js"
 import { makeFakeRuntime, type RuntimeScript } from "../../support/FakeRuntime.js"
@@ -54,10 +53,6 @@ const withAgents = <A, E>(
   }).pipe(Effect.provide(Layer.provide(agentsLayer, Layer.mergeAll(Layer.succeed(Runtime, runtime), harnesses))))
 }
 
-/** `say`, or the verb of a Run step with its `since` when it has one. */
-const outline = (next: ReadonlyArray<NextStep>) =>
-  next.map((s) => (s._tag === "Say" ? "say" : s.since === undefined ? s.verb : `${s.verb}:${s.since}`))
-
 const runtimeError = agentError({ code: "RUNTIME_ERROR" }, "rex send failed")
 const newInput = { harness: "pi", model: "m", prompt: "hello" } as const
 
@@ -77,7 +72,7 @@ describe("new", () => {
           },
         ])
         expect(result).toMatchObject({ id: "block:B", runtime: AT, since: NOW })
-        expect(outline(result.next)).toEqual([`wait:${NOW}`])
+        expect(result.next).toMatchObject([{ _tag: "Run", verb: "wait", id: "block:B", since: NOW }])
       }),
     ),
   )
@@ -108,8 +103,11 @@ describe("new", () => {
       Effect.flip(agents.new("block:C", newInput)),
     ).pipe(
       Effect.map(({ result }) => {
-        expect(result).toBe(launched)
-        expect(result.next).toEqual([{ _tag: "Say", text: expect.stringMatching(/session:C.*pi/u) }])
+        expect({ code: result.code, message: result.message, next: result.next }).toEqual({
+          code: "RUNTIME_ERROR",
+          message: launched.message,
+          next: [{ _tag: "Say", text: expect.stringMatching(/session:C.*pi/u) }],
+        })
       }),
     )
   })
@@ -131,7 +129,7 @@ describe("send", () => {
           { method: "pressEnter", args: [AT] },
         ])
         expect(result).toMatchObject({ id: "block:B", since: NOW })
-        expect(outline(result.next)).toEqual([`wait:${NOW}`])
+        expect(result.next).toMatchObject([{ _tag: "Run", verb: "wait", id: "block:B", since: NOW }])
       }),
     ),
   )
@@ -160,13 +158,22 @@ describe("send", () => {
     it.effect("BLOCKED points to a wait from the blocked record's time", () =>
       withAgents({ locate: [AT], read: [BLOCKED] }, (agents) =>
         Effect.flip(agents.send({ id: "block:B", message: "hi" })),
-      ).pipe(Effect.map(({ result }) => expect(outline(result.next)).toEqual(["say", `wait:${EARLIER}`]))),
+      ).pipe(
+        Effect.map(({ result }) =>
+          expect(result.next).toMatchObject([
+            { _tag: "Say" },
+            { _tag: "Run", verb: "wait", id: "block:B", since: EARLIER },
+          ]),
+        ),
+      ),
     )
 
     it.effect("NOT_LIVE points to close", () =>
       withAgents({ locate: [AT], read: [EXITED] }, (agents) =>
         Effect.flip(agents.send({ id: "block:B", message: "hi" })),
-      ).pipe(Effect.map(({ result }) => expect(outline(result.next)).toEqual(["close"]))),
+      ).pipe(
+        Effect.map(({ result }) => expect(result.next).toMatchObject([{ _tag: "Run", verb: "close", id: "block:B" }])),
+      ),
     )
   })
 
@@ -177,7 +184,7 @@ describe("send", () => {
       ).pipe(
         Effect.map(({ result, methods }) => {
           expect(result.code).toBe("SEND_UNCERTAIN")
-          expect(outline(result.next)).toEqual(["say", "inspect"])
+          expect(result.next).toMatchObject([{ _tag: "Say" }, { _tag: "Run", verb: "inspect", id: "block:B" }])
           expect(methods).not.toContain("pressEnter")
         }),
       ),
@@ -206,6 +213,9 @@ describe("send", () => {
     ).pipe(
       Effect.map(({ result, methods }) => {
         expect(result.code).toBe("SEND_UNCERTAIN")
+        expect(result.message).toContain("could not be confirmed")
+        expect(result.message).not.toContain("not submitted")
+        expect(result.message).toContain("rex send failed")
         expect(methods).toContain("pressEnter")
       }),
     ),
@@ -224,7 +234,11 @@ describe("inspect", () => {
           app: "pi",
           msg: "finished",
         })
-        expect(outline(result.next)).toEqual(["say", "send", "close"])
+        expect(result.next).toMatchObject([
+          { _tag: "Say" },
+          { _tag: "Run", verb: "send", id: "block:B" },
+          { _tag: "Run", verb: "close", id: "block:B" },
+        ])
       }),
     ),
   )
@@ -233,7 +247,7 @@ describe("inspect", () => {
     withAgents({ locate: [AT], read: [WORKING] }, (agents) => agents.inspect({ id: "block:B" }), ["read"]).pipe(
       Effect.map(({ result }) => {
         expect(result).toMatchObject({ state: "working", state_at: EARLIER })
-        expect(outline(result.next)).toEqual([`wait:${NOW}`])
+        expect(result.next).toMatchObject([{ _tag: "Run", verb: "wait", id: "block:B", since: NOW }])
       }),
     ),
   )
@@ -242,7 +256,10 @@ describe("inspect", () => {
     withAgents({ locate: [AT], read: [BLOCKED] }, (agents) => agents.inspect({ id: "block:B" })).pipe(
       Effect.map(({ result }) => {
         expect(result).toMatchObject({ state: "blocked", kind: "permission", state_at: EARLIER })
-        expect(outline(result.next)).toEqual(["say", `wait:${EARLIER}`])
+        expect(result.next).toMatchObject([
+          { _tag: "Say" },
+          { _tag: "Run", verb: "wait", id: "block:B", since: EARLIER },
+        ])
       }),
     ),
   )
@@ -251,7 +268,7 @@ describe("inspect", () => {
     withAgents({ locate: [AT], read: [EXITED] }, (agents) => agents.inspect({ id: "block:B" })).pipe(
       Effect.map(({ result }) => {
         expect(result).toMatchObject({ state: "exited", exit_code: 3, state_at: null })
-        expect(outline(result.next)).toEqual(["say", "close"])
+        expect(result.next).toMatchObject([{ _tag: "Say" }, { _tag: "Run", verb: "close", id: "block:B" }])
       }),
     ),
   )

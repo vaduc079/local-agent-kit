@@ -44,16 +44,6 @@ export const agentsLayer: Layer.Layer<Agents, never, Runtime | Harnesses> = Laye
     const runtime = yield* Runtime
     const harnesses = yield* Harnesses
 
-    /** The block's current state; a block that is gone, before or during the read, fails `NOT_FOUND`. */
-    const readLocated = (id: string) =>
-      Effect.gen(function* () {
-        const at = yield* runtime.locate(id)
-        if ("gone" in at) return yield* notFound(id)
-        const read = yield* runtime.read(at)
-        if ("gone" in read) return yield* notFound(id)
-        return { at, derived: deriveState(read) }
-      })
-
     return Agents.of({
       new: (callerId, input) =>
         Effect.gen(function* () {
@@ -75,7 +65,11 @@ export const agentsLayer: Layer.Layer<Agents, never, Runtime | Harnesses> = Laye
 
       send: ({ id, message }) =>
         Effect.gen(function* () {
-          const { at, derived } = yield* readLocated(id)
+          const at = yield* runtime.locate(id)
+          if ("gone" in at) return yield* notFound(id)
+          const read = yield* runtime.read(at)
+          if ("gone" in read) return yield* notFound(id)
+          const derived = deriveState(read)
           if (derived.state === "blocked") {
             return yield* agentError(
               { code: "BLOCKED", id, kind: derived.kind, state_at: stateAt(derived) },
@@ -97,7 +91,16 @@ export const agentsLayer: Layer.Layer<Agents, never, Runtime | Harnesses> = Laye
           if (after === null || after === "blocked" || after === "exited") {
             return yield* uncertain(`the agent is ${after ?? "gone"} after typing.`)
           }
-          yield* runtime.pressEnter(at).pipe(Effect.mapError(failed("Enter")))
+          yield* runtime
+            .pressEnter(at)
+            .pipe(
+              Effect.mapError((e) =>
+                agentError(
+                  { code: "SEND_UNCERTAIN", id },
+                  `The text was typed in ${id} but submission could not be confirmed: Enter failed: ${e.message}`,
+                ),
+              ),
+            )
           return { id, since, next: nextSteps({ _tag: "Send", id, since }) }
         }),
 
