@@ -1,6 +1,6 @@
 import { NodeServices } from "@effect/platform-node"
 import { describe, expect, it } from "@effect/vitest"
-import { type Duration, Effect, Fiber, Layer, Result, Sink, Stdio, Stream } from "effect"
+import { Console, type Duration, Effect, Fiber, Layer, Result, Sink, Stdio, Stream } from "effect"
 import { Command } from "effect/cli"
 import { TestClock } from "effect/testing"
 import { agentsLayer } from "../../../src/agent/Agents.js"
@@ -25,12 +25,10 @@ const harnesses = Layer.succeed(Harnesses, { get: (name) => ({ name, start: ({ p
 interface Run {
   readonly script?: RuntimeScript
   readonly detected?: DetectedServices
-  readonly stdin?: string
-  /** Moves the TestClock forward after the CLI starts, before it is awaited. */
+  readonly stdin?: string | Stream.Stream<Uint8Array>
   readonly advance?: Duration.Input
 }
 
-/** Runs `lak <args>` as `bin.ts` composes it, with the clock at `NOW`. */
 const lak = (args: ReadonlyArray<string>, { script = {}, detected, stdin = "", advance }: Run = {}) =>
   Effect.gen(function* () {
     yield* TestClock.setTime(NOW_MS)
@@ -52,10 +50,16 @@ const lak = (args: ReadonlyArray<string>, { script = {}, detected, stdin = "", a
           Stdio.layerTest({
             stdout: sink("stdout"),
             stderr: sink("stderr"),
-            stdin: Stream.make(new TextEncoder().encode(stdin)),
+            stdin: typeof stdin === "string" ? Stream.make(new TextEncoder().encode(stdin)) : stdin,
           }),
         ),
       ),
+      // Help, version and the wizard write through Console, not Stdio.
+      Effect.provideService(Console.Console, {
+        ...console,
+        log: (...a: ReadonlyArray<unknown>) => (out.stdout += `${a.join(" ")}\n`),
+        error: (...a: ReadonlyArray<unknown>) => (out.stderr += `${a.join(" ")}\n`),
+      }),
       Effect.forkChild,
     )
     if (advance !== undefined) yield* TestClock.adjust(advance)
@@ -163,6 +167,19 @@ describe("lak agent", () => {
     ),
   )
 
+  it.effect.each([
+    { args: ["--help"], text: "Start, message, wait on, inspect and close CLI agents." },
+    { args: ["--version"], text: "0.0.0" },
+    { args: ["agent", "send", "--help"], text: "stdin is read to EOF and one trailing newline is dropped" },
+  ])("$args prints text and exits 0", ({ args, text }) =>
+    lak(args).pipe(
+      Effect.map(({ exit, stdout, stderr }) => {
+        expect({ exit, stderr }).toEqual({ exit: 0, stderr: "" })
+        expect(stdout).toContain(text)
+      }),
+    ),
+  )
+
   describe("errors: one JSON line on stderr, nothing on stdout, and the §5 exit", () => {
     it.effect.each([
       {
@@ -186,21 +203,44 @@ describe("lak agent", () => {
       { name: "INVALID_ARGUMENT", args: ["wait", "block:B", "--timeout", "2"], script: {}, exit: 2, hints: [] },
       { name: "INVALID_ARGUMENT", args: ["new", "--harness", "pi", "--", "hi"], script: {}, exit: 2, hints: [] },
       { name: "INVALID_ARGUMENT", args: ["send", "block:B"], script: {}, exit: 2, hints: [] },
+      {
+        name: "INVALID_ARGUMENT",
+        args: ["new", "--harness", "pi", "--model", "m", "--cwd", "", "--", "hi"],
+        script: {},
+        exit: 2,
+        hints: [],
+      },
     ])("$name for $args", ({ name, args, script, exit, hints }) =>
       lak(["agent", ...args], { script }).pipe(
         Effect.map((r) => {
           expect({ exit: r.exit, stdout: r.stdout }).toEqual({ exit, stdout: "" })
+          if (Object.keys(script).length === 0) expect(r.calls).toEqual([])
           expect(json(r.stderr)).toEqual({ code: name, message: expect.any(String), hints })
         }),
       ),
     )
 
-    it.effect("RUNTIME_NOT_DETECTED exits 1 with no hints", () =>
-      lak(["agent", "inspect", "block:x"], {
+    it.effect.each([{ args: ["--wizard"] }, { args: ["--completions", "zsh"] }])(
+      "INVALID_ARGUMENT for global flag $args",
+      ({ args }) =>
+        lak(args).pipe(
+          Effect.map(({ exit, stdout, stderr }) => {
+            expect({ exit, stdout }).toEqual({ exit: 2, stdout: "" })
+            expect(json(stderr)).toMatchObject({ code: "INVALID_ARGUMENT", hints: [] })
+          }),
+        ),
+    )
+
+    it.effect.each([
+      { args: ["inspect", "block:x"], stdin: "" },
+      { args: ["send", "block:x"], stdin: Stream.never },
+    ])("RUNTIME_NOT_DETECTED for $args exits 1 with no hints, before reading stdin", ({ args, stdin }) =>
+      lak(["agent", ...args], {
         detected: Result.fail(agentError({ code: "RUNTIME_NOT_DETECTED" }, "no runtime")),
+        stdin,
       }).pipe(
-        Effect.map(({ exit, stderr }) => {
-          expect(exit).toBe(1)
+        Effect.map(({ exit, stdout, stderr }) => {
+          expect({ exit, stdout }).toEqual({ exit: 1, stdout: "" })
           expect(json(stderr)).toEqual({ code: "RUNTIME_NOT_DETECTED", message: "no runtime", hints: [] })
         }),
       ),
