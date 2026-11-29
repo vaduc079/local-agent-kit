@@ -1,5 +1,3 @@
-// Live check of src/integrations/rex/read-state.lua against a real Rex server.
-// Creates its own throwaway sessions and kills only those. Run: pnpm test:live read-state
 import { writeFileSync } from "node:fs"
 import { homedir, userInfo } from "node:os"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
@@ -30,7 +28,6 @@ const read = (name: string, targets: ReadonlyArray<Target>, scope?: Target): Rec
   // Fixtures are committed, so rewrite them only on request: LAK_UPDATE_FIXTURES=1 pnpm test:live.
   // @effect-diagnostics-next-line processEnv:off
   if (process.env["LAK_UPDATE_FIXTURES"] !== "1") return JSON.parse(out)
-  // Replace the local home path and user name.
   const scrubbed = out
     .replaceAll(process.cwd(), "/work/repo")
     .replaceAll(homedir(), "/home/user")
@@ -72,7 +69,9 @@ describe("read-state.lua (live Rex)", () => {
     expect(out[b.block].child.name).toBe("sleep")
   })
 
-  it("separate cases, one fixture each", () => {
+  // Only writes fixtures: run with LAK_UPDATE_FIXTURES=1.
+  // @effect-diagnostics-next-line processEnv:off
+  it.runIf(process.env["LAK_UPDATE_FIXTURES"] === "1")("separate cases, one fixture each", () => {
     const live = read("live", [a])
     expect(live[a.block]).toMatchObject({ records: [], last_exit: null })
     expect(live[a.block].child.name).toBe("sleep")

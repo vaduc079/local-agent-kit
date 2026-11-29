@@ -1,5 +1,3 @@
-// Helpers for the live Rex tests. They create their own throwaway sessions (and servers) and
-// clean up only what they created.
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { existsSync, readFileSync, rmSync } from "node:fs"
@@ -13,7 +11,6 @@ export type RexResult = { status: number | null; stdout: string; stderr: string 
 export const ABSENT = "00000000-0000-7000-8000-000000000000"
 export const ABSENT_2 = "00000000-0000-7000-8000-000000000001"
 
-/** `rex` with `--autostart=false`; `server` is a `-S` value for a throwaway server. */
 const base = (server?: string): ReadonlyArray<string> => [
   "--autostart=false",
   ...(server === undefined ? [] : ["-S", server]),
@@ -22,7 +19,6 @@ const base = (server?: string): ReadonlyArray<string> => [
 export const rex = (...args: ReadonlyArray<string>): string =>
   execFileSync("rex", [...base(), ...args], { encoding: "utf8" })
 
-/** Run `rex` and keep the exit status instead of throwing on a non-zero one. */
 export const rexResult = (args: ReadonlyArray<string>, server?: string): RexResult => {
   const out = spawnSync("rex", [...base(server), ...args], { encoding: "utf8" })
   return { status: out.status, stdout: out.stdout, stderr: out.stderr }
@@ -59,19 +55,25 @@ export class Throwaway {
     return { session, window: out.window_id, block: out.block_ids[0]! }
   }
 
-  /** Type `text` and Enter into a block, as the REPORTER shell reads it. */
   say(target: Target, text: string): void {
     rex("send", "-s", target.session, "-b", target.block, `${text}\n`)
   }
 
-  cleanup(): void {
+  /** Kill every session this created, except those on a server in `deadServers`; throws all failures at the end. */
+  cleanup(deadServers: ReadonlySet<string> = new Set()): void {
+    const failures: Array<Error> = []
     for (const { session, server } of this.sessions) {
-      rexResult(["session", "kill", session], server)
+      if (server !== undefined && deadServers.has(server)) continue
+      const out = rexResult(["session", "kill", session], server)
+      // Exit 3 is Rex's "target not found": the session is already gone.
+      if (out.status !== 0 && out.status !== 3) {
+        failures.push(new Error(`kill ${session} exited ${String(out.status)}: ${out.stderr.trim()}`))
+      }
     }
+    if (failures.length > 0) throw new AggregateError(failures, "session cleanup failed")
   }
 }
 
-/** A running `rex do …` whose stdout lines are collected. */
 export class Watch {
   readonly lines: Array<string> = []
   stderr = ""
@@ -115,29 +117,25 @@ export class Watch {
   }
 }
 
-export const watchArgs = (
-  target: Target,
-  script: string,
-  options: { failFast?: boolean; server?: string; extra?: ReadonlyArray<string> } = {},
-): ReadonlyArray<string> => [
-  ...base(options.server),
-  ...(options.extra ?? []),
-  "do",
-  ...(options.failFast === false ? [] : ["--fail-fast"]),
-  "-s",
-  target.session,
-  "-b",
-  target.block,
-  script,
-  "--args",
-  JSON.stringify({ session: target.session, block: target.block }),
-]
-
-export const startWatch = (
-  target: Target,
-  script: string,
-  options: { failFast?: boolean; server?: string; extra?: ReadonlyArray<string> } = {},
-): Watch => new Watch(spawn("rex", watchArgs(target, script, options), { stdio: ["ignore", "pipe", "pipe"] }))
+export const startWatch = (target: Target, script: string, options: { server?: string } = {}): Watch =>
+  new Watch(
+    spawn(
+      "rex",
+      [
+        ...base(options.server),
+        "do",
+        "--fail-fast",
+        "-s",
+        target.session,
+        "-b",
+        target.block,
+        script,
+        "--args",
+        JSON.stringify({ session: target.session, block: target.block }),
+      ],
+      { stdio: ["ignore", "pipe", "pipe"] },
+    ),
+  )
 
 /**
  * Rex keeps `servers/<sha256(endpoint)>/{runtime.json,start.lock}` for every server it runs, even with

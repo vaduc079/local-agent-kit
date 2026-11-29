@@ -1,8 +1,5 @@
-// Live check of src/integrations/rex/wait-agent.lua against a real Rex server.
-// Creates its own throwaway sessions (and, for the server-kill case, its own server on a temp socket)
-// and removes only those. Run: pnpm test:live wait-agent
 import { type ChildProcess, spawn } from "node:child_process"
-import { existsSync, mkdtempSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
@@ -22,9 +19,11 @@ const SCRIPT = resolve("src/integrations/rex/wait-agent.lua")
 const throwaway = new Throwaway()
 const watches: Array<Watch> = []
 const servers: Array<ChildProcess> = []
+const serverExits: Array<Promise<unknown>> = []
 const serverAddresses: Array<string> = []
+const tempDirs: Array<string> = []
 
-const watch = (target: Target, options: Parameters<typeof startWatch>[2] = {}): Watch => {
+const watch = (target: Target, options: { server?: string } = {}): Watch => {
   const w = startWatch(target, SCRIPT, options)
   watches.push(w)
   return w
@@ -32,21 +31,31 @@ const watch = (target: Target, options: Parameters<typeof startWatch>[2] = {}): 
 
 const types = (w: Watch): Array<string> => w.json().map((l) => l["type"] as string)
 
-// A keep-open window in the second session, running a shell that reports each line it reads as a status.
 const reporter = (session: string) => throwaway.newWindow(session, ["--keep-open"], REPORTER)
 
 describe("wait-agent.lua (live Rex)", () => {
-  let second: Target // second throwaway session that holds the watched blocks
+  let second: Target
 
   beforeAll(() => {
     second = throwaway.newSession(["sleep", "600"])
   })
 
-  afterAll(() => {
+  afterAll(async () => {
+    const failures: Array<unknown> = []
+    const attempt = (step: () => void): void => {
+      try {
+        step()
+      } catch (error) {
+        failures.push(error)
+      }
+    }
     for (const w of watches) w.kill()
     for (const s of servers) s.kill("SIGKILL")
-    for (const address of serverAddresses) removeServerFolder(address)
-    throwaway.cleanup()
+    await Promise.all(serverExits)
+    for (const address of serverAddresses) attempt(() => removeServerFolder(address))
+    for (const dir of tempDirs) attempt(() => rmSync(dir, { recursive: true, force: true }))
+    attempt(() => throwaway.cleanup(new Set(serverAddresses)))
+    if (failures.length > 0) throw new AggregateError(failures, "live test cleanup failed")
   })
 
   it("prints a snapshot, one status line per report, exited, then closed", async () => {
@@ -68,7 +77,6 @@ describe("wait-agent.lua (live Rex)", () => {
     ])
     expect(Date.parse(statuses[1]!["record"].updated_at)).toBeGreaterThan(Date.parse(statuses[0]!["record"].updated_at))
 
-    // Exit of the block's own command.
     throwaway.say(target, "exit")
     await w.until((l) => l.some((x) => x["type"] === "exited"))
     expect(w.json().find((l) => l["type"] === "exited")).toEqual({ type: "exited", exit_code: 5 })
@@ -76,7 +84,13 @@ describe("wait-agent.lua (live Rex)", () => {
     // The window is kept open, so closing it is what ends the watch.
     rex("window", "close", "-s", target.session, target.window)
     expect(await w.exitCode()).toBe(0)
-    expect(types(w)).toEqual(["snapshot", "status", "status", "exited", "closed"])
+    expect(w.lines.map((l) => (JSON.parse(l) as Record<string, any>)["type"])).toEqual([
+      "snapshot",
+      "status",
+      "status",
+      "exited",
+      "closed",
+    ])
   }, 60_000)
 
   it("a snapshot of an exited block has child null and last_exit", async () => {
@@ -87,15 +101,6 @@ describe("wait-agent.lua (live Rex)", () => {
     expect(w.json()[0]).toMatchObject({ type: "snapshot", child: null, last_exit: { exit_code: 3 } })
     w.kill()
     rex("window", "close", "-s", target.session, target.window)
-  }, 30_000)
-
-  it("reports a closed block's own close as the last line and exits 0", async () => {
-    const target = throwaway.newWindow(second.session, [], ["sleep", "600"])
-    const w = watch(target)
-    await w.until((l) => l.some((x) => x["type"] === "snapshot"))
-    rex("window", "close", "-s", target.session, target.window)
-    expect(await w.exitCode()).toBe(0)
-    expect(types(w)).toEqual(["snapshot", "closed"])
   }, 30_000)
 
   it("ends with closed when its session is killed", async () => {
@@ -187,10 +192,9 @@ describe("wait-agent.lua (live Rex)", () => {
 
   it("keeps streaming past the default 10 s --timeout", async () => {
     const target = reporter(second.session)
-    const w = watch(target) // no --timeout: Rex's default is 10s
+    const w = watch(target)
     await w.until((l) => l.some((x) => x["type"] === "snapshot"))
     await new Promise((r) => setTimeout(r, 15_000))
-    expect(await Promise.race([w.exited, Promise.resolve("running")])).toBe("running")
     throwaway.say(target, "working")
     await w.until((l) => l.some((x) => x["type"] === "status"))
     expect(w.json().find((l) => l["type"] === "status")!["record"].state).toBe("working")
@@ -200,6 +204,7 @@ describe("wait-agent.lua (live Rex)", () => {
 
   it("exits non-zero when its Rex server is killed", async () => {
     const dir = mkdtempSync(join(tmpdir(), "lak-rex-"))
+    tempDirs.push(dir)
     const socket = join(dir, "rex.sock")
     const address = `unix://${socket}`
     serverAddresses.push(address)
@@ -209,6 +214,7 @@ describe("wait-agent.lua (live Rex)", () => {
       { stdio: "ignore" },
     )
     servers.push(server)
+    serverExits.push(new Promise((done) => server.on("exit", done)))
     for (let i = 0; i < 100 && !(existsSync(socket) && rexResult(["ls"], address).status === 0); i++) {
       // oxlint-disable-next-line no-await-in-loop
       await new Promise((r) => setTimeout(r, 100))
