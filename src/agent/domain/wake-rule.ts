@@ -90,8 +90,9 @@ export const wakeOnEvent = ({ event, since, workingAt, now }: WakeOnEventInput):
       const state = rexState(event.record.state)
       const at = parseTimestamp(event.record.updated_at)
       if (Result.isFailure(at)) return { wake: false, workingAt }
-      const newest = isRoot && state === "working" ? Math.max(workingAt ?? -Infinity, at.success) : workingAt
-      const quiet = { wake: false, workingAt: newest } as const
+      if (isRoot && state === "working")
+        return { wake: false, workingAt: Math.max(workingAt ?? at.success, at.success) }
+      const quiet = { wake: false, workingAt } as const
       if (since !== null && at.success <= since) return quiet
       const wakeAt = (reason: WaitReason, kind?: BlockedKind): EventWake => ({
         wake: true,
@@ -100,7 +101,7 @@ export const wakeOnEvent = ({ event, since, workingAt, now }: WakeOnEventInput):
         state_at: at.success,
         ...(kind === undefined ? {} : { kind }),
         since: at.success,
-        workingAt: newest,
+        workingAt,
       })
       if (state === "done" && isRoot) return wakeAt("done")
       if (state === "blocked" || state === "error") {

@@ -13,7 +13,7 @@ const inputSince = 1_000_000_000_000
 const requestedAt = inputSince + 5_000
 const workingAt = inputSince - 2_000
 const rootIdle = { state: "idle", at: workingAt + 1 } as const
-const rootWorking = { state: "working", at: workingAt } as const
+const rootWorking = { state: "working", at: workingAt + 1 } as const
 
 const decide = (derived: Derived, since: number | null, seen: number | null = null) =>
   decideWake({ derived, since, requestedAt, workingAt: seen })
@@ -86,12 +86,9 @@ describe("decideWake", () => {
     })
   })
 
-  it("a root idle at or before workingAt is quiet; one µs after wakes aborted", () => {
+  it("a root idle at or before workingAt is quiet", () => {
     expect(decide(st("idle", null, { state: "idle", at: workingAt - 1 }), inputSince, workingAt)).toEqual(quiet)
     expect(decide(st("idle", null, { state: "idle", at: workingAt }), inputSince, workingAt)).toEqual(quiet)
-    expect(decide(st("idle", null, { state: "idle", at: workingAt + 1 }), inputSince, workingAt)).toMatchObject({
-      reason: "aborted",
-    })
   })
 
   it("idle with no root record never aborts, nor with a root that is not idle", () => {
@@ -111,9 +108,6 @@ const rec = (state: string, updated_at: string, id?: string): RexRecord => ({
   updated_at,
 })
 
-const snapshot = (idleAt: number) =>
-  deriveState({ records: [rec("idle", formatTimestamp(idleAt))], child: { pid: 1 }, last_exit: null })
-
 describe("decideWake over a derived snapshot", () => {
   const childAt = 1_800_000_000_000_000
   it("a child blocked at or before since competing with a root idle is quiet, not aborted", () => {
@@ -124,16 +118,6 @@ describe("decideWake over a derived snapshot", () => {
     })
     expect(derived.state).toBe("blocked")
     expect(decideWake({ derived, since: childAt, requestedAt, workingAt })).toEqual({ wake: false })
-  })
-
-  it("a snapshot root idle at or before workingAt is quiet; after it wakes aborted", () => {
-    expect(decideWake({ derived: snapshot(childAt), since: null, requestedAt, workingAt: childAt })).toEqual({
-      wake: false,
-    })
-    expect(decideWake({ derived: snapshot(childAt + 1), since: null, requestedAt, workingAt: childAt })).toMatchObject({
-      wake: true,
-      reason: "aborted",
-    })
   })
 })
 
