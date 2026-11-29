@@ -1,6 +1,10 @@
 // Helpers for the live Rex tests. They create their own throwaway sessions (and servers) and
 // clean up only what they created.
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
+import { existsSync, readFileSync, rmSync } from "node:fs"
+import { homedir } from "node:os"
+import { join } from "node:path"
 
 export type Target = { session: string; block: string }
 
@@ -134,3 +138,25 @@ export const startWatch = (
   script: string,
   options: { failFast?: boolean; server?: string; extra?: ReadonlyArray<string> } = {},
 ): Watch => new Watch(spawn("rex", watchArgs(target, script, options), { stdio: ["ignore", "pipe", "pipe"] }))
+
+/**
+ * Rex keeps `servers/<sha256(endpoint)>/{runtime.json,start.lock}` for every server it runs, even with
+ * `--state-dir`. Remove that one folder for a throwaway server's exact address, after checking its
+ * `runtime.json` names that address, and fail if it is still there. Touches nothing else in `servers/`.
+ */
+export const removeServerFolder = (address: string): void => {
+  const folder = join(
+    homedir(),
+    "Library",
+    "Application Support",
+    "rex",
+    "servers",
+    createHash("sha256").update(address).digest("hex"),
+  )
+  if (existsSync(folder)) {
+    const endpoint = (JSON.parse(readFileSync(join(folder, "runtime.json"), "utf8")) as { endpoint?: string }).endpoint
+    if (endpoint !== address) throw new Error(`${folder} names ${String(endpoint)}, not ${address}; left in place`)
+    rmSync(folder, { recursive: true })
+  }
+  if (existsSync(folder)) throw new Error(`${folder} is still there after cleanup`)
+}

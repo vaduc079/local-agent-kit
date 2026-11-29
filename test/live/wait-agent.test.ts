@@ -6,12 +6,23 @@ import { existsSync, mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { ABSENT, REPORTER, rex, rexResult, startWatch, Throwaway, Watch, type Target } from "../support/rex-live.js"
+import {
+  ABSENT,
+  REPORTER,
+  rex,
+  rexResult,
+  removeServerFolder,
+  startWatch,
+  Throwaway,
+  Watch,
+  type Target,
+} from "../support/rex-live.js"
 
 const SCRIPT = resolve("src/integrations/rex/wait-agent.lua")
 const throwaway = new Throwaway()
 const watches: Array<Watch> = []
 const servers: Array<ChildProcess> = []
+const serverAddresses: Array<string> = []
 
 const watch = (target: Target, options: Parameters<typeof startWatch>[2] = {}): Watch => {
   const w = startWatch(target, SCRIPT, options)
@@ -34,6 +45,7 @@ describe("wait-agent.lua (live Rex)", () => {
   afterAll(() => {
     for (const w of watches) w.kill()
     for (const s of servers) s.kill("SIGKILL")
+    for (const address of serverAddresses) removeServerFolder(address)
     throwaway.cleanup()
   })
 
@@ -190,6 +202,7 @@ describe("wait-agent.lua (live Rex)", () => {
     const dir = mkdtempSync(join(tmpdir(), "lak-rex-"))
     const socket = join(dir, "rex.sock")
     const address = `unix://${socket}`
+    serverAddresses.push(address)
     const server = spawn(
       "rex",
       ["server", "run", "--listen", address, "--state-dir", join(dir, "state"), "--restore=false"],
