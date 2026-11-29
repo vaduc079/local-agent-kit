@@ -4,36 +4,36 @@ import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Harnesses, harnessesLayer, makeHarnesses } from "../../../src/agent/Harness.js"
+import { Harnesses, harnessesLayer } from "../../../src/agent/Harness.js"
 import { claudeHarness } from "../../../src/integrations/claude/agent-harness.js"
 import { codexHarness } from "../../../src/integrations/codex/agent-harness.js"
 import { piHarness } from "../../../src/integrations/pi/agent-harness.js"
 
 describe("start argv", () => {
   it("claude", () => {
-    expect(claudeHarness.start({ model: "opus", prompt: "hi there" })).toMatchInlineSnapshot(`
+    expect(claudeHarness.start({ model: "opus", prompt: "-n --flag  x" })).toMatchInlineSnapshot(`
       [
         "claude",
         "--model",
         "opus",
         "--permission-mode",
         "auto",
-        "hi there",
+        "-n --flag  x",
       ]
     `)
   })
   it("codex", () => {
-    expect(codexHarness.start({ model: "gpt-5", prompt: "hi there" })).toMatchInlineSnapshot(`
+    expect(codexHarness.start({ model: "gpt-5", prompt: "-n --flag  x" })).toMatchInlineSnapshot(`
       [
         "codex",
         "--model",
         "gpt-5",
         "--approve-for-me",
-        "hi there",
+        "-n --flag  x",
       ]
     `)
   })
-  it("pi passes provider/model through", () => {
+  it("pi passes provider/model through and guards a leading @", () => {
     expect(piHarness.start({ model: "anthropic/claude-opus-5-5", prompt: "hi" })).toMatchInlineSnapshot(`
       [
         "pi",
@@ -43,21 +43,7 @@ describe("start argv", () => {
         "hi",
       ]
     `)
-  })
-  it("no harness passes a session id", () => {
-    for (const h of [claudeHarness, codexHarness, piHarness])
-      expect(h.start({ model: "m", prompt: "p" })).not.toContain("--session-id")
-  })
-  it("keeps a dash-leading prompt as one last argv element", () => {
-    for (const h of [claudeHarness, codexHarness, piHarness]) {
-      const argv = h.start({ model: "m", prompt: "-n --flag  x" })
-      expect(argv.at(-1)).toBe("-n --flag  x")
-      expect(argv.filter((a) => a === "-n --flag  x")).toHaveLength(1)
-    }
-  })
-  it("pi puts -- before the prompt, and a space before a leading @", () => {
-    expect(piHarness.start({ model: "m", prompt: "--help" }).slice(-2)).toEqual(["--", "--help"])
-    expect(piHarness.start({ model: "m", prompt: "@notes.txt" }).slice(-2)).toEqual(["--", " @notes.txt"])
+    expect(piHarness.start({ model: "m", prompt: "@notes.txt" }).at(-1)).toBe(" @notes.txt")
   })
 })
 
@@ -91,45 +77,44 @@ type PiParsed = {
   print?: boolean
 }
 
+const piFixtures: ReadonlyArray<{ name: string; prompt: string; message: string }> = [
+  { name: "long flag", prompt: "--help", message: "--help" },
+  { name: "dash-leading with double space", prompt: "-n --flag  x", message: "-n --flag  x" },
+  { name: "file reference", prompt: "@notes.txt", message: " @notes.txt" },
+  { name: "short flag", prompt: "-p", message: "-p" },
+  { name: "separator", prompt: "--", message: "--" },
+  { name: "lone @", prompt: "@", message: " @" },
+  { name: "boundary whitespace", prompt: "  padded  ", message: "  padded  " },
+  { name: "ordinary prompt", prompt: "a normal prompt", message: "a normal prompt" },
+]
+
 describe("pi argv against pi's real parser", () => {
-  // Fails, never skips, when pi's parser cannot be loaded: install pi (it must be on PATH or in ~/.pi/agent).
-  it("delivers any prompt as the message, never as an option or file", async () => {
-    const path = piArgsPath()
-    const { parseArgs } = (await import(path)) as { parseArgs: (args: ReadonlyArray<string>) => PiParsed }
-    const prompts = ["--help", "-n --flag  x", "@notes.txt", "-p", "--", "@", "a normal prompt"]
-    let ran = 0
-    for (const prompt of prompts) {
-      const parsed = parseArgs(piHarness.start({ model: "p/m", prompt }).slice(1))
-      expect(parsed.model, prompt).toBe("p/m")
-      expect(parsed.help, prompt).toBeUndefined()
-      expect(parsed.version, prompt).toBeUndefined()
-      expect(parsed.print, prompt).toBeUndefined()
-      expect(parsed.fileArgs, prompt).toEqual([])
-      expect(parsed.unknownFlags.size, prompt).toBe(0)
-      expect(parsed.diagnostics, prompt).toEqual([])
-      expect(parsed.messages, prompt).toHaveLength(1)
-      expect(parsed.messages[0]?.trim(), prompt).toBe(prompt.trim())
-      ran++
-    }
-    expect(ran).toBe(prompts.length)
+  // Fails, never skips, when pi's parser cannot be loaded.
+  it.each(piFixtures)("delivers $name as the one message", async ({ prompt, message }) => {
+    const { parseArgs } = (await import(piArgsPath())) as { parseArgs: (args: ReadonlyArray<string>) => PiParsed }
+    const parsed = parseArgs(piHarness.start({ model: "p/m", prompt }).slice(1))
+    expect(parsed.model).toBe("p/m")
+    expect(parsed.help).toBeUndefined()
+    expect(parsed.version).toBeUndefined()
+    expect(parsed.print).toBeUndefined()
+    expect(parsed.fileArgs).toEqual([])
+    expect(parsed.unknownFlags.size).toBe(0)
+    expect(parsed.diagnostics).toEqual([])
+    expect(parsed.messages).toEqual([message])
   })
 })
 
 describe("Harnesses registry", () => {
   const record = { claude: claudeHarness, codex: codexHarness, pi: piHarness }
-  it("get returns the harness by name", () => {
-    const reg = makeHarnesses(record)
-    expect(reg.get("claude")).toBe(claudeHarness)
-    expect(reg.get("codex")).toBe(codexHarness)
-    expect(reg.get("pi")).toBe(piHarness)
-  })
   it("rejects an entry under the wrong key at type level", () => {
     // @ts-expect-error pi harness under the claude key
-    makeHarnesses({ claude: piHarness, codex: codexHarness, pi: piHarness })
+    harnessesLayer({ claude: piHarness, codex: codexHarness, pi: piHarness })
   })
-  it.effect("harnessesLayer is the one line app/layers.ts writes", () =>
+  it.effect("harnessesLayer resolves each harness by name", () =>
     Effect.gen(function* () {
       const reg = yield* Harnesses
+      expect(reg.get("claude")).toBe(claudeHarness)
+      expect(reg.get("codex")).toBe(codexHarness)
       expect(reg.get("pi")).toBe(piHarness)
     }).pipe(Effect.provide(harnessesLayer(record))),
   )

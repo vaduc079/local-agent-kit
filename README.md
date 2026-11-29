@@ -20,6 +20,8 @@ mise exec -- pnpm build        # tsc → dist/
 mise exec -- node dist/bin.js --help
 ```
 
+The unit suite needs a managed pi install (`pi` on PATH or `~/.pi/agent`) because the harness test loads pi's real parser.
+
 ## Notes
 
 - **SQLite migrator with `.sql` files: none.** `@effect/sql-sqlite-node@4.1.5` exports `run` and `fromFileSystem` (`node_modules/@effect/sql-sqlite-node/src/SqliteMigrator.ts`), built on `Migrator.make` in `node_modules/effect/src/sql/Migrator.ts`. The loaders (`fromFileSystem` in `node_modules/effect/src/sql/MigratorFileSystem.ts`, `fromGlob`, `fromBabelGlob`) only match `<id>_<name>.{js,ts,mjs,mts}` and `import()` them. `.sql` files are not supported. `run` accepts any custom `Loader`, so `shared/sqlite.ts` needs a small loader that reads `.sql` files.
