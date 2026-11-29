@@ -30,7 +30,6 @@ local function encode_or_null(value)
   return rex.json.encode(value)
 end
 
--- `gone_codes` is a set of the exact codes that mean the target is gone for this call.
 local function failure(err, gone_codes)
   local code, message = error_code(err)
   if gone_codes[code] then return '{"gone":true}' end
@@ -48,7 +47,7 @@ for _, target in ipairs(targets) do
   local session = target.session
   if attached[session] == nil then
     local _, err = rex.session.attach({ session_id = session })
-    attached[session] = err and { err = err } or { ok = true }
+    attached[session] = err and { err = err } or {}
   end
 end
 
@@ -58,7 +57,6 @@ for _, target in ipairs(targets) do
   local entry
   local attach = attached[target.session]
   if attach.err then
-    -- Only a missing session means gone here; any other attach error is reported as an error.
     entry = failure(attach.err, ATTACH_GONE)
   else
     local status, serr = rex.block.call(TERMINAL, "program_status", args)

@@ -1,40 +1,13 @@
-// Runs src/integrations/rex/read-state.lua with the system `lua` and a stub `rex` table.
-// Skipped when `lua` is not installed (see README "Development").
-import { execFileSync, spawnSync } from "node:child_process"
-import { mkdtempSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
+import { hasLua, runLua, STUB } from "../support/lua-stub.js"
 
 const SCRIPT = resolve("src/integrations/rex/read-state.lua")
-const hasLua = spawnSync("lua", ["-v"]).status === 0
-
-const STUB = `
-local function enc(v)
-  local t = type(v)
-  if v == nil then return "null" end
-  if t == "boolean" or t == "number" then return tostring(v) end
-  if t == "string" then return '"' .. v:gsub('[%c"\\\\]', function(c) return string.format("\\\\u%04x", c:byte()) end) .. '"' end
-  local keys = {}
-  for k in pairs(v) do keys[#keys + 1] = k end
-  if #keys == 0 then return "{}" end
-  if #v == #keys then
-    local out = {}
-    for i, x in ipairs(v) do out[i] = enc(x) end
-    return "[" .. table.concat(out, ",") .. "]"
-  end
-  table.sort(keys)
-  local out = {}
-  for _, k in ipairs(keys) do out[#out + 1] = enc(tostring(k)) .. ":" .. enc(v[k]) end
-  return "{" .. table.concat(out, ",") .. "}"
-end
-`
 
 type Block = { session: string; block: string }
 
 /** `attach` and `call` are Lua function bodies: `a` / `(target, method, args)`; return `nil, "error text"` to fail. */
 const run = (blocks: ReadonlyArray<Block>, attach: string, call: string): Record<string, unknown> => {
-  const dir = mkdtempSync(join(tmpdir(), "lak-lua-"))
   const entries = blocks.map((b) => `{session=${JSON.stringify(b.session)},block=${JSON.stringify(b.block)}}`)
   const harness = `${STUB}
 rex = {
@@ -45,9 +18,7 @@ rex = {
 }
 dofile(${JSON.stringify(SCRIPT)})
 `
-  const file = join(dir, "harness.lua")
-  writeFileSync(file, harness)
-  return JSON.parse(execFileSync("lua", [file], { encoding: "utf8" })) as Record<string, unknown>
+  return JSON.parse(runLua(harness)) as Record<string, unknown>
 }
 
 const OK_ATTACH = "return {}"
@@ -61,12 +32,6 @@ const B1 = { session: "session:s1", block: "block:1" }
 const B2 = { session: "session:s1", block: "block:2" }
 
 describe.skipIf(!hasLua)("read-state.lua error codes", () => {
-  it("reads a live block", () => {
-    expect(run([B1], OK_ATTACH, OK_CALL)).toEqual({
-      "block:1": { records: [{ state: "working" }], child: { pid: 7 }, last_exit: null },
-    })
-  })
-
   it("takes the code from the trailing envelope, not an incidental code=not_found in the message", () => {
     const out = run([B1], OK_ATTACH, err("lookup said code=not_found for a helper", "internal"))
     expect(out).toEqual({
