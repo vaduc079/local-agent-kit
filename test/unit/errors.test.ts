@@ -34,8 +34,12 @@ describe("errors", () => {
 
   it("produces the wire payload from next, a Run as its text then its command", () => {
     const e = agentError({ code: "NOT_LIVE", id: "block:1" }, "m")
-    const payload = e.payload((s) => (s._tag === "Run" ? ["prose", `lak agent ${s.verb} ${s.id}`] : ["prose"]))
-    expect(payload).toEqual({ code: "NOT_LIVE", message: "m", hints: ["prose", "lak agent close block:1"] })
+    const payload = e.payload((s) => (s._tag === "Run" ? [s.text, `lak agent ${s.verb} ${s.id}`] : [s.text]))
+    expect(payload).toEqual({
+      code: "NOT_LIVE",
+      message: "m",
+      hints: ["Its CLI has quit. To close the pane, you can run:", "lak agent close block:1"],
+    })
     expect(Schema.decodeUnknownSync(ErrorPayload)(payload)).toEqual(payload)
   })
 
