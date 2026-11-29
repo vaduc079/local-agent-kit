@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 
 export const hasLua = spawnSync("lua", ["-v"]).status === 0
 
@@ -24,8 +24,4 @@ local function enc(v)
 end
 `
 
-export const runLua = (program: string) => {
-  const out = spawnSync("lua", ["-"], { encoding: "utf8", input: program })
-  if (out.status !== 0) throw new Error(`lua exited ${String(out.status)}: ${out.stderr}`)
-  return out
-}
+export const runLua = (program: string): string => execFileSync("lua", ["-"], { encoding: "utf8", input: program })

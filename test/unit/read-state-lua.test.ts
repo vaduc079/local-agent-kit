@@ -18,7 +18,7 @@ rex = {
 }
 dofile(${JSON.stringify(SCRIPT)})
 `
-  return JSON.parse(runLua(harness).stdout) as Record<string, unknown>
+  return JSON.parse(runLua(harness)) as Record<string, unknown>
 }
 
 const OK_ATTACH = "return {}"

@@ -25,8 +25,9 @@ dofile(${JSON.stringify(SCRIPT)})
 ${fire}
 print("STOP:" .. tostring(stopped))
 `
-  const out = runLua(harness)
-  const all = out.stdout.split("\n").filter((l) => l !== "")
+  const all = runLua(harness)
+    .split("\n")
+    .filter((l) => l !== "")
   const stop = all.pop()!.slice("STOP:".length)
   const lines = all.map((l) => JSON.parse(l) as Record<string, unknown>)
   return { lines, stop: stop === "nil" ? null : Number(stop) }
