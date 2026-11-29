@@ -74,7 +74,7 @@ const MAX_COUNT = 9_999_999_999
 /** CLI `--timeout`: a positive integer and a unit, e.g. `90s`, `30m`, `2h`. Decodes to a `Duration`. */
 export const TimeoutArg = Schema.String.check(Schema.isPattern(/^[1-9][0-9]{0,9}(ms|s|m|h|d)$/u))
   .annotate({
-    description: `How long \`wait\` blocks before returning reason "timeout": a positive integer and a unit (ms, s, m, h, d). Defaults to ${DEFAULT_TIMEOUT}.`,
+    description: `How long \`wait\` blocks before returning status "timed_out": a positive integer and a unit (ms, s, m, h, d). Defaults to ${DEFAULT_TIMEOUT}.`,
     examples: ["90s", "30m", "2h"],
   })
   .pipe(
