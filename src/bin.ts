@@ -1,8 +1,16 @@
 #!/usr/bin/env node
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
-import { Effect } from "effect"
+import { Effect, Result } from "effect"
 import { Command } from "effect/cli"
+import { agentCommand, runCli } from "./agent/cli.js"
+import { appLayer, detectRuntime } from "./app/layers.js"
 
-const lak = Command.make("lak")
+const detected = Result.map(detectRuntime(process.env), (d) => ({ callerId: d.callerId, layer: appLayer(d) }))
 
-lak.pipe(Command.run({ version: "0.0.0" }), Effect.provide(NodeServices.layer), NodeRuntime.runMain)
+const lak = Command.make("lak").pipe(Command.withSubcommands([agentCommand(detected)]))
+
+runCli(lak, process.argv.slice(2)).pipe(
+  Effect.flatMap((code) => Effect.sync(() => (process.exitCode = code))),
+  Effect.provide(NodeServices.layer),
+  NodeRuntime.runMain,
+)

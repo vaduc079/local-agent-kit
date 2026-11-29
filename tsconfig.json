@@ -20,6 +20,7 @@
         "ignoreEffectErrorsInTscExitCode": false,
         "allowedUnstableApis": [
           "effect/cli",
+          "effect/Stdio",
           "@effect/platform-node/NodeServices",
           "@effect/platform-node/NodeRuntime",
           "effect/process/ChildProcess",
