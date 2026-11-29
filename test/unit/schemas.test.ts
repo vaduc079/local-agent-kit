@@ -108,6 +108,17 @@ describe("--timeout duration", () => {
     expect(Schema.decodeUnknownSync(M.WaitInput)({ id })).not.toHaveProperty("timeout_sec")
     expect(JSON.stringify(Schema.toJsonSchemaDocument(M.WaitInput))).not.toContain("timeout_sec")
   })
+  it("publishes the timeout default and the timestamp formats in the JSON Schemas", () => {
+    const wait = Schema.toJsonSchemaDocument(M.WaitInput).schema as any
+    expect(wait.properties.timeout.description).toContain("Defaults to 2h")
+    expect(wait.properties.timeout.examples).toContain("2h")
+    expect(wait.properties.since.description).toContain("UTC offset")
+    expect(wait.required).not.toContain("timeout")
+    const send = Schema.toJsonSchemaDocument(M.SendOutput).schema as any
+    expect(send.properties.since.description).toContain("YYYY-MM-DDTHH:MM:SS.ffffffZ")
+    const inspect = JSON.stringify(Schema.toJsonSchemaDocument(M.InspectOutput).schema)
+    expect(inspect).toContain("YYYY-MM-DDTHH:MM:SS.ffffffZ")
+  })
   it("decodes each unit", () => {
     expect([ms("500ms"), ms("90s"), ms("30m"), ms("1d")]).toEqual([500, 90_000, 1_800_000, 86_400_000])
   })

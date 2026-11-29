@@ -18,6 +18,7 @@ describe("start argv", () => {
         "opus",
         "--permission-mode",
         "auto",
+        "--",
         "-n --flag  x",
       ]
     `)
@@ -29,9 +30,18 @@ describe("start argv", () => {
         "--model",
         "gpt-5",
         "--approve-for-me",
+        "--",
         "-n --flag  x",
       ]
     `)
+  })
+  it.each([
+    ["claude", claudeHarness],
+    ["codex", codexHarness],
+  ] as const)("%s puts a dash-leading prompt after -- as the last argument", (_, harness) => {
+    const argv = harness.start({ model: "m", prompt: "-say pong" })
+    expect(argv.slice(-2)).toEqual(["--", "-say pong"])
+    expect(argv.indexOf("--")).toBe(argv.lastIndexOf("--"))
   })
   it("pi passes provider/model through", () => {
     expect(piHarness.start({ model: "anthropic/claude-opus-5-5", prompt: "hi" })).toMatchInlineSnapshot(`

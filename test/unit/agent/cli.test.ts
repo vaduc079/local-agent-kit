@@ -188,7 +188,7 @@ describe("lak agent", () => {
         script: { locate: [AT], read: [BLOCKED] },
         exit: 1,
         hints: [
-          "It is waiting at a permission prompt, so send is refused until someone answers it in its Rex pane.",
+          "It is waiting at a prompt (permission), so send is refused until someone answers it in its Rex pane.",
           "To wait until it moves on, you can run:",
           `lak agent wait block:B --since ${EARLIER}`,
         ],

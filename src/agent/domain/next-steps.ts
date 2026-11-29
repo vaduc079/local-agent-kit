@@ -63,7 +63,7 @@ const HINTS = {
   sendFollowUp: "To send a follow-up, you can run:",
   closeIt: "To close it, you can run:",
   blocked: (kind: BlockedKind | undefined) =>
-    `It is waiting at ${kind === undefined ? "a" : `a ${kind}`} prompt, so send is refused until someone answers it in its Rex pane.`,
+    `It is waiting at a prompt${kind === undefined ? "" : ` (${kind})`}, so send is refused until someone answers it in its Rex pane.`,
   waitMovesOn: "To wait until it moves on, you can run:",
   exited: (exitCode: number | undefined) =>
     `Its CLI quit${exitCode === undefined ? "" : ` with exit code ${exitCode}`}. You can read its output in its Rex pane.`,

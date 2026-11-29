@@ -79,13 +79,18 @@ export const formatTimestamp = (us: number): string => {
 export const nowMicros: Effect.Effect<number> = Effect.map(Clock.currentTimeMillis, (ms) => ms * 1000)
 
 /** ISO 8601 string that `parseTimestamp` accepts. Kept as written (offset and digits unchanged). */
-export const Timestamp = Schema.String.check(
+export const Timestamp = Schema.String.annotate({
+  description:
+    "ISO 8601 timestamp with up to 6 fractional digits and a UTC offset (Z or +HH:MM), e.g. 2026-11-28T01:15:02.120000Z. Range 1970-01-01 to 2255-06-05 UTC.",
+}).check(
   Schema.makeFilter((s: string) => (Result.isSuccess(parseTimestamp(s)) ? undefined : "a valid ISO 8601 timestamp")),
 )
 export type Timestamp = typeof Timestamp.Type
 
 /** Exactly what `formatTimestamp` produces (UTC, `Z`, six fractional digits): the form of every public output time. */
-export const CanonicalTimestamp = Schema.String.check(
+export const CanonicalTimestamp = Schema.String.annotate({
+  description: "UTC timestamp, YYYY-MM-DDTHH:MM:SS.ffffffZ (six fractional digits), e.g. 2026-11-28T01:15:02.120000Z.",
+}).check(
   Schema.makeFilter((s: string) => {
     const r = parseTimestamp(s)
     return Result.isSuccess(r) && formatTimestamp(r.success) === s
