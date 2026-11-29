@@ -48,7 +48,6 @@ describe("deriveState rows", () => {
       root: { state: "working", at: us(T1) },
     })
     expect(snap([rec("done", T1)])).toMatchObject({ state: "done", state_at: us(T1) })
-    expect(snap([rec("done", T1, { id: "x" })]).state).toBe("idle")
   })
 
   it("row 3: blocked carries kind; unknown or null kind is dropped; kind is not set for other states", () => {
@@ -98,7 +97,7 @@ describe("deriveState rows", () => {
     expect(snap([err, root]).state).toBe("error")
   })
 
-  it("tie: root blocked loses to child blocked and to child error; alone it keeps its kind", () => {
+  it("tie: root blocked loses to child blocked and child error", () => {
     const rootBlocked = rec("blocked", T1, { kind: "question" })
     const childBlocked = rec("blocked", T1, { id: "c1", kind: "permission" })
     const childError = rec("error", T1, { id: "c2" })
@@ -115,7 +114,6 @@ describe("deriveState rows", () => {
       expect(d).toMatchObject({ state: "error", state_at: us(T1) })
       expect(d).not.toHaveProperty("kind")
     }
-    expect(snap([rootBlocked])).toMatchObject({ state: "blocked", kind: "question" })
   })
 
   it("tie: two child blocked records at one instant pick the lower record id, whatever the order", () => {

@@ -22,7 +22,7 @@ export interface Derived {
   readonly msg?: string
   /**
    * The root record's own view (id absent or `""`), whatever the derivation picked; null when the
-   * snapshot has no usable root record (and for `closed` and `exited`). Unknown root states map to `idle`.
+   * snapshot has no usable root record (and for `closed` and `exited`).
    */
   readonly root: RootView | null
 }

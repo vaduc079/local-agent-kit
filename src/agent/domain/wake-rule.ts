@@ -9,7 +9,7 @@ export type WakeDecision =
       readonly wake: true
       readonly reason: WaitReason
       readonly state: State
-      /** Epoch µs; null for `exited`, `closed`, and an `aborted` with no time. */
+      /** Epoch µs, or null when the wake has no timestamp. */
       readonly state_at: number | null
       readonly kind?: BlockedKind
       readonly exit_code?: number
@@ -26,8 +26,6 @@ export interface DecideWakeInput {
   /** True when this `wait` saw root `working` earlier (a snapshot or an event). */
   readonly sawWorking: boolean
 }
-
-const newerThan = (at: number, since: number | null): boolean => since === null || at > since
 
 export const decideWake = ({ derived, since, requestedAt, sawWorking }: DecideWakeInput): WakeDecision => {
   const cursor = Math.max(requestedAt, derived.state_at ?? requestedAt)
@@ -91,7 +89,7 @@ export const wakeOnEvent = ({ event, since, sawWorking, now }: WakeOnEventInput)
       const saw = sawWorking || (isRoot && state === "working")
       const quiet = { wake: false, sawWorking: saw } as const
       const at = parseTimestamp(event.record.updated_at)
-      if (Result.isFailure(at) || !newerThan(at.success, since)) return quiet
+      if (Result.isFailure(at) || (since !== null && at.success <= since)) return quiet
       const wakeAt = (reason: WaitReason, kind?: BlockedKind): EventWake => ({
         wake: true,
         reason,
