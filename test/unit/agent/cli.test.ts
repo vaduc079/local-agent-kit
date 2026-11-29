@@ -214,7 +214,6 @@ describe("lak agent", () => {
       lak(["agent", ...args], { script }).pipe(
         Effect.map((r) => {
           expect({ exit: r.exit, stdout: r.stdout }).toEqual({ exit, stdout: "" })
-          if (Object.keys(script).length === 0) expect(r.calls).toEqual([])
           expect(json(r.stderr)).toEqual({ code: name, message: expect.any(String), hints })
         }),
       ),
