@@ -4,5 +4,6 @@ export const startArgv = (input: { model: string; prompt: string }): ReadonlyArr
   input.model,
   "--permission-mode",
   "auto",
+  "--",
   input.prompt,
 ]

@@ -68,27 +68,32 @@ export type WaitReason = typeof WaitReason.Type
 
 // Largest unit first: encoding takes the first exact fit.
 const UNIT_MS = { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1000, ms: 1 } as const
+const DEFAULT_TIMEOUT = "2h"
 const MAX_COUNT = 9_999_999_999
 
 /** CLI `--timeout`: a positive integer and a unit, e.g. `90s`, `30m`, `2h`. Decodes to a `Duration`. */
-export const TimeoutArg = Schema.String.check(Schema.isPattern(/^[1-9][0-9]{0,9}(ms|s|m|h|d)$/u)).pipe(
-  Schema.decodeTo(
-    Schema.Duration,
-    SchemaTransformation.transform({
-      decode: (s: string) => {
-        const [, n, unit] = /^(\d+)(ms|s|m|h|d)$/u.exec(s) as unknown as [string, string, keyof typeof UNIT_MS]
-        return Duration.millis(Number(n) * UNIT_MS[unit])
-      },
-      encode: (d: Duration.Duration) => {
-        const total = Duration.toMillis(d)
-        const exact = Object.entries(UNIT_MS).find(([, f]) => total % f === 0 && total / f <= MAX_COUNT)
-        return exact === undefined ? `${total}ms` : `${total / exact[1]}${exact[0]}`
-      },
-    }),
-  ),
-)
-
-const DEFAULT_TIMEOUT = "2h"
+export const TimeoutArg = Schema.String.check(Schema.isPattern(/^[1-9][0-9]{0,9}(ms|s|m|h|d)$/u))
+  .annotate({
+    description: `How long \`wait\` blocks before returning status "timed_out": a positive integer and a unit (ms, s, m, h, d). Defaults to ${DEFAULT_TIMEOUT}.`,
+    examples: ["90s", "30m", "2h"],
+    default: DEFAULT_TIMEOUT,
+  })
+  .pipe(
+    Schema.decodeTo(
+      Schema.Duration,
+      SchemaTransformation.transform({
+        decode: (s: string) => {
+          const [, n, unit] = /^(\d+)(ms|s|m|h|d)$/u.exec(s) as unknown as [string, string, keyof typeof UNIT_MS]
+          return Duration.millis(Number(n) * UNIT_MS[unit])
+        },
+        encode: (d: Duration.Duration) => {
+          const total = Duration.toMillis(d)
+          const exact = Object.entries(UNIT_MS).find(([, f]) => total % f === 0 && total / f <= MAX_COUNT)
+          return exact === undefined ? `${total}ms` : `${total / exact[1]}${exact[0]}`
+        },
+      }),
+    ),
+  )
 
 export const WaitInput = Schema.Struct({
   id: AgentId,

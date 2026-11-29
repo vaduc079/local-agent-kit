@@ -29,6 +29,16 @@ const render = (o: Outcome) =>
       : [s.text, `<run ${s.verb} id${s.verb === "wait" ? ` since=${s.since === null ? "null" : "T"}` : ""}>`],
   )
 
+describe("blocked hint grammar", () => {
+  it.each([
+    ["question", "a prompt (question),"],
+    ["auth", "a prompt (auth),"],
+  ] as const)("kind %s reads %s", (kind, phrase) => {
+    const [said] = render(woke("blocked", { kind }))
+    expect(said).toContain(`waiting at ${phrase} so send is refused`)
+  })
+})
+
 describe("§5 outcome table", () => {
   it("new → wait(id, returned since)", () => expect(shape({ _tag: "New", id, since: T })).toEqual([run("wait", T)]))
   it("send → wait(id, returned since)", () => expect(shape({ _tag: "Send", id, since: T })).toEqual([run("wait", T)]))
@@ -157,7 +167,7 @@ describe("§5 outcome table", () => {
         },
         {
           "hints": [
-            "It is waiting at a permission prompt, so send is refused until someone answers it in its Rex pane.",
+            "It is waiting at a prompt (permission), so send is refused until someone answers it in its Rex pane.",
             "To wait until it moves on, you can run:",
             "<run wait id since=T>",
           ],

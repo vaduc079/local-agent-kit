@@ -10,7 +10,7 @@ import { codexHarness } from "../../../src/integrations/codex/agent-harness.js"
 import { piHarness } from "../../../src/integrations/pi/agent-harness.js"
 
 describe("start argv", () => {
-  it("claude", () => {
+  it("claude puts a dash-leading prompt after --", () => {
     expect(claudeHarness.start({ model: "opus", prompt: "-n --flag  x" })).toMatchInlineSnapshot(`
       [
         "claude",
@@ -18,17 +18,19 @@ describe("start argv", () => {
         "opus",
         "--permission-mode",
         "auto",
+        "--",
         "-n --flag  x",
       ]
     `)
   })
-  it("codex", () => {
+  it("codex puts a dash-leading prompt after --", () => {
     expect(codexHarness.start({ model: "gpt-5", prompt: "-n --flag  x" })).toMatchInlineSnapshot(`
       [
         "codex",
         "--model",
         "gpt-5",
         "--approve-for-me",
+        "--",
         "-n --flag  x",
       ]
     `)
