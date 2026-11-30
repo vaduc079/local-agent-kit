@@ -31,7 +31,11 @@ export const NewInput = Schema.Struct({
   harness: Harness,
   model: NonEmpty,
   prompt: NonEmpty,
-  label: Schema.optionalKey(NonEmpty),
+  label: Schema.optionalKey(
+    NonEmpty.check(Schema.isPattern(/^[^-]/u)).annotate({
+      description: "Window title. Defaults to the harness name. Must not start with `-`.",
+    }),
+  ),
   cwd: Schema.optionalKey(NonEmpty),
 })
 export type NewInput = typeof NewInput.Type

@@ -187,6 +187,7 @@ describe("tools/call inside Rex", () => {
   it.effect.each([
     { name: "agent_send", args: { id: "block:B" } },
     { name: "agent_new", args: { harness: "vim", model: "m", prompt: "hi" } },
+    { name: "agent_new", args: { harness: "pi", model: "m", prompt: "hi", label: "-x" } },
     { name: "agent_inspect", args: { id: "" } },
   ])("bad input to $name is an INVALID_ARGUMENT payload, not a JSON-RPC error", ({ name, args }) =>
     Effect.map(call(inRex({}), name, args), (result) => {
