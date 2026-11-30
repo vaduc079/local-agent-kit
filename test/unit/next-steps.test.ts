@@ -137,7 +137,7 @@ describe("§5 outcome table", () => {
         },
         {
           "hints": [
-            "Its turn ended (done). You can check its output your own way.",
+            "You can check its output.",
             "To send a follow-up, you can run:",
             "<run send id>",
             "To close it, you can run:",
@@ -147,7 +147,7 @@ describe("§5 outcome table", () => {
         },
         {
           "hints": [
-            "Its turn ended (error). You can check its output your own way.",
+            "You can check its output.",
             "To send a follow-up, you can run:",
             "<run send id>",
             "To close it, you can run:",
@@ -157,7 +157,7 @@ describe("§5 outcome table", () => {
         },
         {
           "hints": [
-            "Its turn ended (aborted). You can check its output your own way.",
+            "You can check its output.",
             "To send a follow-up, you can run:",
             "<run send id>",
             "To close it, you can run:",
@@ -167,7 +167,7 @@ describe("§5 outcome table", () => {
         },
         {
           "hints": [
-            "It is waiting at a prompt (permission), so send is refused until someone answers it in its Rex pane.",
+            "It is waiting at a prompt (permission), so send is refused until someone answers it in its terminal.",
             "To wait until it moves on, you can run:",
             "<run wait id since=T>",
           ],
@@ -175,7 +175,7 @@ describe("§5 outcome table", () => {
         },
         {
           "hints": [
-            "It is waiting at a prompt, so send is refused until someone answers it in its Rex pane.",
+            "It is waiting at a prompt, so send is refused until someone answers it in its terminal.",
             "To wait until it moves on, you can run:",
             "<run wait id since=T>",
           ],
@@ -183,7 +183,7 @@ describe("§5 outcome table", () => {
         },
         {
           "hints": [
-            "Its CLI quit with exit code 3. You can read its output in its Rex pane.",
+            "Its CLI quit with exit code 3. You can read its output in its terminal.",
             "To close the pane, you can run:",
             "<run close id>",
           ],
@@ -191,7 +191,7 @@ describe("§5 outcome table", () => {
         },
         {
           "hints": [
-            "Its CLI quit. You can read its output in its Rex pane.",
+            "Its CLI quit. You can read its output in its terminal.",
             "To close the pane, you can run:",
             "<run close id>",
           ],
@@ -217,7 +217,7 @@ describe("§5 outcome table", () => {
         },
         {
           "hints": [
-            "Its turn ended (done). You can check its output your own way.",
+            "You can check its output.",
             "To send a follow-up, you can run:",
             "<run send id>",
             "To close it, you can run:",
@@ -234,7 +234,7 @@ describe("§5 outcome table", () => {
         },
         {
           "hints": [
-            "The text may be sitting unsent in its composer. You may want to look at its Rex pane before retrying.",
+            "The text may be sitting unsent in its composer. You may want to look at its terminal before retrying.",
             "To check its state, you can run:",
             "<run inspect id>",
           ],

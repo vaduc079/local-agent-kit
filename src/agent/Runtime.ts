@@ -32,8 +32,8 @@ export interface RuntimeShape {
   readonly watch: (at: RuntimeInfo) => Stream.Stream<Observation, AgentError>
   readonly typeText: (at: RuntimeInfo, text: string) => Effect.Effect<void, AgentError>
   readonly pressEnter: (at: RuntimeInfo) => Effect.Effect<void, AgentError>
-  /** Closes the block only. A block that is already gone succeeds. */
-  readonly close: (id: string) => Effect.Effect<void, AgentError>
+  /** Closes the block only. `gone` when the runtime has no such block. */
+  readonly close: (id: string) => Effect.Effect<Gone | undefined, AgentError>
 }
 
 export class Runtime extends Context.Service<Runtime, RuntimeShape>()("lak/agent/Runtime") {}

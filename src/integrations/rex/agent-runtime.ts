@@ -60,7 +60,10 @@ export const rexRuntimeLayer: Layer.Layer<Runtime, never, RexClient> = Layer.eff
 
       close: (id) =>
         rex.blockClose(id).pipe(
-          Effect.catchTag("RexError", (e) => (e.kind === "not_found" ? Effect.void : Effect.fail(e))),
+          Effect.as<Gone | undefined>(undefined),
+          Effect.catchTag("RexError", (e) =>
+            e.kind === "not_found" ? Effect.succeed<Gone | undefined>({ gone: true }) : Effect.fail(e),
+          ),
           Effect.mapError(toAgentError),
         ),
     })

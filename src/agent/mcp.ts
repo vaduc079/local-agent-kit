@@ -80,7 +80,7 @@ const tool =
 const TOOLS = [
   tool(
     "agent_new",
-    "Start a CLI agent (claude, codex or pi) with a first prompt in a new Rex window in your session. Returns its id and since. To be woken, run `lak agent wait <id> --since <since>` in the background.",
+    "Start a CLI agent (claude, codex or pi) with a first prompt in a new terminal window. Returns its id and since. To be woken, run `lak agent wait <id> --since <since>` in the background.",
     NewInput,
     NewOutput,
     (c, input) => c.agents.new(c.callerId, input),
@@ -94,17 +94,13 @@ const TOOLS = [
   ),
   tool(
     "agent_inspect",
-    "Show one agent's current lifecycle state, when it changed, where it runs in Rex, and the app and message it reports.",
+    "Show one agent's current lifecycle state, when it changed, where it runs, and the app and message it reports.",
     InspectInput,
     InspectOutput,
     (c, input) => c.agents.inspect(input),
   ),
-  tool(
-    "agent_close",
-    "Close an agent's Rex pane, which ends its CLI. Closing a missing pane succeeds.",
-    CloseInput,
-    CloseOutput,
-    (c, input) => c.agents.close(input),
+  tool("agent_close", "Close an agent's terminal, which ends its CLI.", CloseInput, CloseOutput, (c, input) =>
+    c.agents.close(input),
   ),
 ]
 

@@ -112,7 +112,7 @@ export const rexClientLayer: Layer.Layer<RexClient, never, ChildProcessSpawner> 
 
     return RexClient.of({
       blockInspect: (id) =>
-        exec(["block", "inspect", "-s", id, id, "--json"]).pipe(
+        exec(["block", "inspect", "-s", id, "--json", "--", id]).pipe(
           Effect.flatMap(decodeJson("rex block inspect", BlockInspect)),
           Effect.map((b) => ({ session_id: b.session_id, window_id: b.block.window_id })),
         ),
@@ -158,7 +158,7 @@ export const rexClientLayer: Layer.Layer<RexClient, never, ChildProcessSpawner> 
 
       sendKey: (session, block, key) => exec(["send-key", "-s", session, "-b", block, key]).pipe(Effect.asVoid),
 
-      blockClose: (id) => exec(["block", "close", "-s", id, id]).pipe(Effect.asVoid),
+      blockClose: (id) => exec(["block", "close", "-s", id, "--", id]).pipe(Effect.asVoid),
 
       readState: (session, block) =>
         exec([

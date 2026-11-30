@@ -1,13 +1,13 @@
 import { NodeServices } from "@effect/platform-node"
 import { describe, expect, it } from "@effect/vitest"
 import { Console, type Duration, Effect, Fiber, Layer, Result, Sink, Stdio, Stream } from "effect"
-import { Command } from "effect/cli"
 import { TestClock } from "effect/testing"
 import { agentsLayer } from "../../../src/agent/Agents.js"
-import { agentCommand, runCli, type DetectedServices } from "../../../src/agent/cli.js"
+import { runCli, type DetectedServices } from "../../../src/agent/cli.js"
 import { agentError } from "../../../src/agent/domain/errors.js"
 import type { RexSnapshot, RuntimeInfo } from "../../../src/agent/domain/model.js"
 import { Harnesses } from "../../../src/agent/Harness.js"
+import { rootCommand } from "../../../src/app/root-command.js"
 import { makeFakeRuntime, type RuntimeScript } from "../../support/fake-runtime.js"
 
 const AT: RuntimeInfo = { name: "rex", session: "session:S", window: "window:W", block: "block:B" }
@@ -42,8 +42,7 @@ const lak = (args: ReadonlyArray<string>, { script = {}, detected, stdin = "", a
         callerId: "block:C",
         layer: Layer.provideMerge(agentsLayer, Layer.merge(fake.layer, harnesses)),
       })
-    const command = Command.make("lak").pipe(Command.withSubcommands([agentCommand(services)]))
-    const fiber = yield* runCli(command, args).pipe(
+    const fiber = yield* runCli(rootCommand(services, {}), args).pipe(
       Effect.provide(
         Layer.merge(
           NodeServices.layer,
@@ -104,7 +103,7 @@ describe("lak agent", () => {
           status: "woke",
           reason: "done",
           hints: [
-            "Its turn ended (done). You can check its output your own way.",
+            "You can check its output.",
             "To send a follow-up, you can run:",
             "lak agent send block:B -- <text>",
             "To close it, you can run:",
@@ -169,13 +168,29 @@ describe("lak agent", () => {
 
   it.effect.each([
     { args: ["--help"], text: "Start, message, wait on, inspect and close CLI agents." },
+    { args: ["--help"], text: /^[ \t]*mcp[ \t]+Serve the agent tools over MCP on stdio\.$/mu },
+    { args: ["agent", "new", "--help"], text: "Start a CLI agent with a first prompt in a new terminal window." },
+    { args: ["agent", "close", "--help"], text: "Close an agent's terminal, which ends its CLI." },
     { args: ["--version"], text: "0.0.0" },
     { args: ["agent", "send", "--help"], text: "stdin is read to EOF and one trailing newline is dropped" },
   ])("$args prints text and exits 0", ({ args, text }) =>
     lak(args).pipe(
       Effect.map(({ exit, stdout, stderr }) => {
         expect({ exit, stderr }).toEqual({ exit: 0, stderr: "" })
-        expect(stdout).toContain(text)
+        expect(stdout).toMatch(text)
+      }),
+    ),
+  )
+
+  it.effect.each([
+    { bare: [], help: ["--help"] },
+    { bare: ["agent"], help: ["agent", "--help"] },
+  ])("$bare with no subcommand prints the same help as $help and exits 0", ({ bare, help }) =>
+    Effect.all([lak(bare), lak(help)]).pipe(
+      Effect.map(([implicit, requested]) => {
+        expect({ exit: implicit.exit, stderr: implicit.stderr }).toEqual({ exit: 0, stderr: "" })
+        expect(implicit.stdout).toContain("USAGE")
+        expect(implicit.stdout).toBe(requested.stdout)
       }),
     ),
   )
@@ -188,7 +203,7 @@ describe("lak agent", () => {
         script: { locate: [AT], read: [BLOCKED] },
         exit: 1,
         hints: [
-          "It is waiting at a prompt (permission), so send is refused until someone answers it in its Rex pane.",
+          "It is waiting at a prompt (permission), so send is refused until someone answers it in its terminal.",
           "To wait until it moves on, you can run:",
           `lak agent wait block:B --since ${EARLIER}`,
         ],
@@ -200,6 +215,14 @@ describe("lak agent", () => {
         exit: 4,
         hints: ["The Rex server is not reachable; lak never starts it."],
       },
+      {
+        name: "NOT_FOUND",
+        args: ["close", "block:B"],
+        script: { close: [{ gone: true } as const] },
+        exit: 1,
+        hints: [],
+      },
+      { name: "INVALID_ARGUMENT", args: ["new", "--bogus"], script: {}, exit: 2, hints: [] },
       { name: "INVALID_ARGUMENT", args: ["wait", "block:B", "--timeout", "2"], script: {}, exit: 2, hints: [] },
       { name: "INVALID_ARGUMENT", args: ["new", "--harness", "pi", "--", "hi"], script: {}, exit: 2, hints: [] },
       { name: "INVALID_ARGUMENT", args: ["send", "block:B"], script: {}, exit: 2, hints: [] },

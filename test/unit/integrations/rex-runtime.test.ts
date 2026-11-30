@@ -162,12 +162,22 @@ describe("launch", () => {
 })
 
 describe("close", () => {
-  it.effect("closes the block by id, and a block that is gone counts as closed", () =>
+  it.effect("closes the block by id", () =>
     Effect.gen(function* () {
-      const { calls } = yield* withRuntime({ blockClose: () => Effect.fail(rexError("not_found")) }, (runtime) =>
+      const { result, calls } = yield* withRuntime({ blockClose: () => Effect.void }, (runtime) =>
         runtime.close("block:B"),
       )
       expect(calls).toEqual([{ method: "blockClose", args: ["block:B"] }])
+      expect(result).toBeUndefined()
+    }),
+  )
+
+  it.effect("a block that is gone reads gone", () =>
+    Effect.gen(function* () {
+      const { result } = yield* withRuntime({ blockClose: () => Effect.fail(rexError("not_found")) }, (runtime) =>
+        runtime.close("block:B"),
+      )
+      expect(result).toEqual({ gone: true })
     }),
   )
 

@@ -1,11 +1,13 @@
-import { describe, expect, it } from "@effect/vitest"
+import { assert, describe, expect, it } from "@effect/vitest"
 import { Effect, Fiber, Layer, Result, Sink, Stream } from "effect"
 import * as Stdio from "effect/Stdio"
-import type { AgentsShape } from "../../../src/agent/Agents.js"
+import { Agents, agentsLayer, type AgentsShape } from "../../../src/agent/Agents.js"
 import { agentError } from "../../../src/agent/domain/errors.js"
 import type { Caller } from "../../../src/agent/mcp.js"
 import { detectRuntime } from "../../../src/app/layers.js"
+import { Harnesses } from "../../../src/agent/Harness.js"
 import { mcpServer } from "../../../src/mcp/server.js"
+import { makeFakeRuntime } from "../../support/fake-runtime.js"
 
 const RUNTIME = { name: "rex", session: "session:S", window: "window:W", block: "block:B" } as const
 const SINCE = "2026-11-28T01:15:02.120000Z"
@@ -71,18 +73,18 @@ describe("initialize and tools/list", () => {
   it.effect("give the §5 instructions and exactly the four tools with their §5 descriptions and object roots", () =>
     Effect.map(exchange(outsideRex, { method: "tools/list" }), (r) => {
       expect(r.get(0).instructions).toBe(
-        "local-agent-kit starts CLI agents (claude, codex, pi) in Rex panes and reports their lifecycle: idle, working, done, blocked, error, exited, closed. It keeps no records: keep the ids you get. It never reads what an agent produced; check that yourself. To be woken when an agent needs you, run `lak agent wait <id> --since <since>` as a background shell command, one per agent, and end your turn. A wait returns when an agent shows a new lifecycle state, not when your message is answered. Only one party should type into an agent at a time. Every result has hints with the next useful calls.",
+        "local-agent-kit starts CLI agents (claude, codex, pi) in terminal windows and reports their lifecycle: idle, working, done, blocked, error, exited, closed. It keeps no records: keep the ids you get. It never reads what an agent produced; check that yourself. To be woken when an agent needs you, run `lak agent wait <id> --since <since>` as a background shell command, one per agent, and end your turn. A wait returns when an agent shows a new lifecycle state, not when your message is answered. Only one party should type into an agent at a time. Every result has hints with the next useful calls.",
       )
       const tools: Array<any> = r.get(1).tools
       expect(tools).toHaveLength(4)
       expect(Object.fromEntries(tools.map((t) => [t.name, t.description]))).toEqual({
         agent_new:
-          "Start a CLI agent (claude, codex or pi) with a first prompt in a new Rex window in your session. Returns its id and since. To be woken, run `lak agent wait <id> --since <since>` in the background.",
+          "Start a CLI agent (claude, codex or pi) with a first prompt in a new terminal window. Returns its id and since. To be woken, run `lak agent wait <id> --since <since>` in the background.",
         agent_send:
           "Type a message into an agent's prompt and press Enter. Refused while it is blocked, because the text would answer its prompt, and after its CLI exited. Only one party should type into an agent at a time. Returns since for the next wait.",
         agent_inspect:
-          "Show one agent's current lifecycle state, when it changed, where it runs in Rex, and the app and message it reports.",
-        agent_close: "Close an agent's Rex pane, which ends its CLI. Closing a missing pane succeeds.",
+          "Show one agent's current lifecycle state, when it changed, where it runs, and the app and message it reports.",
+        agent_close: "Close an agent's terminal, which ends its CLI.",
       })
       for (const t of tools) {
         expect([t.name, t.inputSchema.type, t.outputSchema?.type]).toEqual([t.name, "object", "object"])
@@ -152,6 +154,21 @@ describe("tools/call inside Rex", () => {
         'agent_inspect {"id":"block:B"}',
       ])
     })
+  })
+
+  it.effect("agent_close on a block the runtime reports gone is an isError NOT_FOUND with no hints", () => {
+    const fake = makeFakeRuntime({ close: [{ gone: true }] })
+    const harnesses = Layer.succeed(Harnesses, { get: () => assert.fail("unexpected harness lookup") })
+    return Effect.gen(function* () {
+      const result = yield* call(Result.succeed({ callerId: "block:C", agents: yield* Agents }), "agent_close", {
+        id: "block:B",
+      })
+      expectWire(result, true, {
+        code: "NOT_FOUND",
+        message: "No agent block:B: its block is closed or the id is wrong.",
+        hints: [],
+      })
+    }).pipe(Effect.provide(Layer.provide(agentsLayer, Layer.merge(fake.layer, harnesses))))
   })
 
   it.effect("an agent error is an isError payload with rendered hints", () => {
