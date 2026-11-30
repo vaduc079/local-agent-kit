@@ -73,7 +73,7 @@ describe("initialize and tools/list", () => {
   it.effect("give the §5 instructions and exactly the four tools with their §5 descriptions and object roots", () =>
     Effect.map(exchange(outsideRex, { method: "tools/list" }), (r) => {
       expect(r.get(0).instructions).toBe(
-        "local-agent-kit starts CLI agents (claude, codex, pi) in terminal windows and reports their lifecycle: idle, working, done, blocked, error, exited, closed. It keeps no records: keep the ids you get. It never reads what an agent produced; check that yourself. To be woken when an agent needs you, run `lak agent wait <id> --since <since>` as a background shell command, one per agent, and end your turn. A wait returns when an agent shows a new lifecycle state, not when your message is answered. Only one party should type into an agent at a time. Every result has hints with the next useful calls.",
+        "local-agent-kit starts CLI agents (claude, codex, pi) in terminal windows. To be woken when an agent needs you, run `lak agent wait <id> --since <since>` as a background shell command, one per agent, and end your turn. It reports their lifecycle: idle, working, done, blocked, error, exited, closed. A wait returns when an agent shows a new lifecycle state, not when your message is answered. It keeps no records: keep the ids you get. It never reads what an agent produced; check that yourself. Only one party should type into an agent at a time. Every result has hints with the next useful calls.",
       )
       const tools: Array<any> = r.get(1).tools
       expect(tools).toHaveLength(4)
