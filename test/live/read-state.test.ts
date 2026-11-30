@@ -13,15 +13,6 @@ const newSession = (...command: ReadonlyArray<string>): Target => throwaway.newS
 const newWindow = (session: string, flags: ReadonlyArray<string>, ...command: ReadonlyArray<string>): string =>
   throwaway.newWindow(session, flags, command).block
 
-// Real block ids in committed fixtures become fake ones of the same shape, the same id on every file.
-const fakeIds = new Map<string, string>()
-const fakeBlockId = (id: string): string => {
-  const d = (fakeIds.size + 1).toString(16)
-  if (!fakeIds.has(id))
-    fakeIds.set(id, `block:${d.repeat(8)}-${d.repeat(4)}-7${d.repeat(3)}-8${d.repeat(3)}-${d.repeat(12)}`)
-  return fakeIds.get(id)!
-}
-
 // The script runs the way the Rex client runs it: `-s <session>` and, when the block is live, `-b <block>`.
 const read = (name: string, targets: ReadonlyArray<Target>, scope?: Target): Record<string, any> => {
   const first = scope ?? targets[0]!
@@ -37,12 +28,18 @@ const read = (name: string, targets: ReadonlyArray<Target>, scope?: Target): Rec
   // Fixtures are committed, so rewrite them only on request: LAK_UPDATE_FIXTURES=1 pnpm test:live.
   // @effect-diagnostics-next-line processEnv:off
   if (process.env["LAK_UPDATE_FIXTURES"] !== "1") return JSON.parse(out)
+  // Every real block id, message text included, becomes a fake one numbered within this fixture.
+  const fakeIds = new Map<string, string>()
   const scrubbed = out
     .replaceAll(process.cwd(), "/work/repo")
     .replaceAll(homedir(), "/home/user")
     .replaceAll(`"${userInfo().username}"`, '"user"')
     .replaceAll(/"user_id":\s*\d+/g, '"user_id": 1000')
-    .replaceAll(/block:(?!00000000-)[0-9a-f-]{36}/g, fakeBlockId)
+    .replaceAll(/block:(?!00000000-)[0-9a-f-]{36}/g, (id) => {
+      if (!fakeIds.has(id))
+        fakeIds.set(id, `block:ffffffff-0000-7000-8000-${(fakeIds.size + 1).toString(16).padStart(12, "0")}`)
+      return fakeIds.get(id)!
+    })
   writeFileSync(`${FIXTURES}/read-state-${name}.json`, `${JSON.stringify(JSON.parse(scrubbed), null, 2)}\n`)
   return JSON.parse(out)
 }

@@ -137,13 +137,22 @@ export const startWatch = (target: Target, script: string, options: { server?: s
 
 /**
  * Rex keeps `servers/<sha256(endpoint)>/{runtime.json,start.lock}` for every server it runs, even with
- * `--state-dir`. Remove that one folder for a throwaway server's exact address, after checking its
- * `runtime.json` names that address, and fail if it is still there. Touches nothing else in `servers/`.
- * The default server's `log_path` (`servers/<sha>.log`) tells where `servers/` is on this platform.
+ * `--state-dir`. The default server's `log_path` (`servers/<sha>.log`) tells where `servers/` is on this
+ * platform, so call this before starting the throwaway server: teardown must not need the default server.
  */
-export const removeServerFolder = (address: string): void => {
-  const { log_path } = JSON.parse(rex("server", "status", "--json")) as { log_path: string }
-  const folder = join(dirname(log_path), createHash("sha256").update(address).digest("hex"))
+export const serverFolder = (address: string): string => {
+  const status = rexResult(["server", "status", "--json"])
+  const logPath = status.status === 0 ? (JSON.parse(status.stdout) as { log_path?: string }).log_path : undefined
+  if (logPath === undefined) {
+    throw new Error(
+      `cannot locate Rex's servers/ folder (server status exited ${String(status.status)}): ${status.stderr.trim()}`,
+    )
+  }
+  return join(dirname(logPath), createHash("sha256").update(address).digest("hex"))
+}
+
+/** Remove a throwaway server's folder after checking its `runtime.json` names that exact address. */
+export const removeServerFolder = (folder: string, address: string): void => {
   if (existsSync(folder)) {
     const endpoint = (JSON.parse(readFileSync(join(folder, "runtime.json"), "utf8")) as { endpoint?: string }).endpoint
     if (endpoint !== address) throw new Error(`${folder} names ${String(endpoint)}, not ${address}; left in place`)

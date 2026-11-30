@@ -55,7 +55,7 @@ export type ErrorOutcome =
     }
   | { readonly code: "RUNTIME_UNAVAILABLE" | "RUNTIME_NOT_DETECTED" | "NOT_FOUND" | "INVALID_ARGUMENT" }
 
-// Hint wording: edit here only. Order follows the outcome table in `nextSteps`.
+// Hint wording: edit here only.
 const HINTS = {
   waitNext: "To wait until it finishes its turn or needs input, you can run this in the background:",
   turnEnded: "You can check its output.",
@@ -139,7 +139,6 @@ const errorSteps = (e: ErrorOutcome): ReadonlyArray<NextStep> => {
   }
 }
 
-/** The outcome table: which next steps each outcome suggests. */
 export const nextSteps = (o: Outcome): ReadonlyArray<NextStep> => {
   switch (o._tag) {
     case "New":

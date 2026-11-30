@@ -1,14 +1,19 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["typescript", "import", "oxc", "eslint", "unicorn", "node"],
-  "jsPlugins": ["./lint/naming-plugin.ts"],
+  "jsPlugins": ["./lint/naming-plugin.ts", "./lint/layer-plugin.ts"],
   "categories": {
     "correctness": "error",
     "suspicious": "error",
     "perf": "error"
   },
   "rules": {
-    "typescript/consistent-type-imports": ["error", { "fixStyle": "inline-type-imports" }],
+    "typescript/consistent-type-imports": [
+      "error",
+      {
+        "fixStyle": "inline-type-imports"
+      }
+    ],
     "typescript/no-import-type-side-effects": "error",
     "import/no-duplicates": "error",
     "import/no-self-import": "error",
@@ -17,102 +22,30 @@
     "eslint/no-underscore-dangle": "off",
     "typescript/no-unused-vars": [
       "error",
-      { "argsIgnorePattern": "^_", "varsIgnorePattern": "^_", "caughtErrorsIgnorePattern": "^_" }
+      {
+        "argsIgnorePattern": "^_",
+        "varsIgnorePattern": "^_",
+        "caughtErrorsIgnorePattern": "^_"
+      }
     ]
   },
   "overrides": [
     {
       "files": ["src/**", "test/**"],
-      "rules": { "naming/file-name": "error" }
+      "rules": {
+        "naming/file-name": "error"
+      }
     },
     {
       "files": ["test/**"],
-      "rules": { "eslint/no-console": "off" }
-    },
-    {
-      "files": ["src/agent/**"],
       "rules": {
-        "eslint/no-restricted-imports": [
-          "error",
-          {
-            "patterns": [
-              {
-                "regex": "/(integrations|app|mcp)/",
-                "message": "agent/ never imports integrations/, app/ or mcp/; app/layers.ts joins them"
-              }
-            ]
-          }
-        ]
+        "eslint/no-console": "off"
       }
     },
     {
-      "files": ["src/agent/domain/**"],
+      "files": ["src/**"],
       "rules": {
-        "eslint/no-restricted-imports": [
-          "error",
-          {
-            "patterns": [
-              {
-                "regex": "/(integrations|app|mcp)/",
-                "message": "agent/ never imports integrations/, app/ or mcp/; app/layers.ts joins them"
-              },
-              { "regex": "^\\.\\./([^.]|\\.\\./agent/)", "message": "agent/domain/ imports only domain/ and shared/" }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "files": ["src/mcp/**"],
-      "rules": {
-        "eslint/no-restricted-imports": [
-          "error",
-          {
-            "patterns": [
-              { "regex": "/integrations/", "message": "mcp/ never imports integrations/; app/layers.ts joins them" }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "files": ["src/integrations/**"],
-      "rules": {
-        "eslint/no-restricted-imports": [
-          "error",
-          {
-            "patterns": [
-              { "regex": "^\\.\\./[^.]", "message": "an integration never imports another integration" },
-              { "regex": "/(app|mcp)/", "message": "integrations/ never imports app/ or mcp/" }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "files": ["src/integrations/*/client.ts", "src/integrations/*/*Client.ts"],
-      "rules": {
-        "eslint/no-restricted-imports": [
-          "error",
-          {
-            "patterns": [
-              { "regex": "^\\.\\./[^.]", "message": "an integration never imports another integration" },
-              {
-                "regex": "/(agent|app|mcp)/",
-                "message": "clients import only their own folder, shared/ and npm packages"
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "files": ["src/shared/**"],
-      "rules": {
-        "eslint/no-restricted-imports": [
-          "error",
-          { "patterns": [{ "regex": "^\\.\\./", "message": "shared/ imports only shared/ and npm packages" }] }
-        ]
+        "layers/imports": "error"
       }
     }
   ],

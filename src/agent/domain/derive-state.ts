@@ -17,7 +17,6 @@ export interface Derived {
   readonly state_at: number | null
   readonly kind?: BlockedKind
   readonly exit_code?: number
-  /** `app` and `msg` of the record that was picked, when it reports a string. */
   readonly app?: string
   readonly msg?: string
   /**
