@@ -85,7 +85,7 @@ export const agentCommand = (detected: DetectedServices) => {
           yield* printOutput(out)
         }),
       ),
-  ).pipe(Command.withDescription("Start a CLI agent with a first prompt in a new Rex window in your session."))
+  ).pipe(Command.withDescription("Start a CLI agent with a first prompt in a new terminal window."))
 
   const sendCommand = Command.make(
     "send",
@@ -151,7 +151,7 @@ export const agentCommand = (detected: DetectedServices) => {
         yield* printOutput(yield* (yield* Agents).close(input))
       }),
     ),
-  ).pipe(Command.withDescription("Close an agent's Rex pane. Closing a missing pane succeeds."))
+  ).pipe(Command.withDescription("Close an agent's terminal, which ends its CLI."))
 
   return Command.make("agent").pipe(
     Command.withDescription("Start, message, wait on, inspect and close CLI agents."),
@@ -159,18 +159,21 @@ export const agentCommand = (detected: DetectedServices) => {
   )
 }
 
-/** Help and `--version` only; every other CLI error becomes one JSON line on stderr. */
+/**
+ * Help (asked for, or a bare command with no subcommand) and `--version` only; every other CLI error
+ * becomes one JSON line on stderr. With `renderErrors` on, Effect sends a parse error as
+ * `InvalidInvocation`, which this drops, so `Help` is only ever a real help request.
+ */
 const presenter = CliOutput.layerPresenter({
   present: (event) =>
-    (event._tag === "Help" && event.reason === "Requested") || event._tag === "Version"
-      ? CliOutput.defaultPresenter.present(event)
-      : Effect.void,
+    event._tag === "Help" || event._tag === "Version" ? CliOutput.defaultPresenter.present(event) : Effect.void,
 })
 
-const cliErrorMessage = (e: CliError.CliError): string => {
-  const errors = e._tag === "ShowHelp" ? e.errors : [e]
-  return errors.length === 0 ? "Missing command; see --help." : errors.map((x) => x.message).join("; ")
-}
+/** A bare `lak` or `lak agent`: Effect fails it with an empty `ShowHelp` after printing the help. */
+const isImplicitHelp = (e: CliError.CliError): boolean => e._tag === "ShowHelp" && e.errors.length === 0
+
+const cliErrorMessage = (e: CliError.CliError): string =>
+  (e._tag === "ShowHelp" ? e.errors : [e]).map((x) => x.message).join("; ")
 
 const cliConfig = CliConfig.layer({ builtIns: [GlobalFlag.Help, GlobalFlag.Version] })
 
@@ -178,10 +181,11 @@ export const runCli = <Name extends string, Input, R, ContextInput>(
   command: Command.Command<Name, Input, ContextInput, AgentError | TimedOut, R>,
   args: ReadonlyArray<string>,
 ) =>
-  Command.runWith(command, { version: "0.0.0", renderErrors: false })(args).pipe(
+  Command.runWith(command, { version: "0.0.0" })(args).pipe(
     Effect.as(0),
     Effect.catch((e) => {
       if (e instanceof TimedOut) return Effect.succeed(3)
+      if (CliError.isCliError(e) && isImplicitHelp(e)) return Effect.succeed(0)
       const error = CliError.isCliError(e) ? agentError({ code: "INVALID_ARGUMENT" }, cliErrorMessage(e)) : e
       return Effect.as(writeLine("stderr", error.payload(renderCliStep)), error.exit)
     }),

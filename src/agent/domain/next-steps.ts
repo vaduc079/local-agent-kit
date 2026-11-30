@@ -58,20 +58,19 @@ export type ErrorOutcome =
 // Hint wording: edit here only. Order follows the §5 table.
 const HINTS = {
   waitNext: "To wait until it finishes its turn or needs input, you can run:",
-  turnEnded: (reason: "done" | "error" | "aborted") =>
-    `Its turn ended (${reason}). You can check its output your own way.`,
+  turnEnded: "You can check its output.",
   sendFollowUp: "To send a follow-up, you can run:",
   closeIt: "To close it, you can run:",
   blocked: (kind: BlockedKind | undefined) =>
-    `It is waiting at a prompt${kind === undefined ? "" : ` (${kind})`}, so send is refused until someone answers it in its Rex pane.`,
+    `It is waiting at a prompt${kind === undefined ? "" : ` (${kind})`}, so send is refused until someone answers it in its terminal.`,
   waitMovesOn: "To wait until it moves on, you can run:",
   exited: (exitCode: number | undefined) =>
-    `Its CLI quit${exitCode === undefined ? "" : ` with exit code ${exitCode}`}. You can read its output in its Rex pane.`,
+    `Its CLI quit${exitCode === undefined ? "" : ` with exit code ${exitCode}`}. You can read its output in its terminal.`,
   closePane: "To close the pane, you can run:",
   timedOut: "It has not finished yet. To keep waiting, you can run:",
   notLive: "Its CLI has quit. To close the pane, you can run:",
   sendUncertain:
-    "The text may be sitting unsent in its composer. You may want to look at its Rex pane before retrying.",
+    "The text may be sitting unsent in its composer. You may want to look at its terminal before retrying.",
   checkState: "To check its state, you can run:",
   rexUnreachable: "The Rex server is not reachable; lak never starts it.",
   maybeStarted: (session: string, label: string) =>
@@ -92,8 +91,8 @@ const exitedSteps = (id: string, exitCode: number | undefined): ReadonlyArray<Ne
   run("close", id, HINTS.closePane),
 ]
 
-const finishedSteps = (id: string, reason: "done" | "error" | "aborted"): ReadonlyArray<NextStep> => [
-  say(HINTS.turnEnded(reason)),
+const finishedSteps = (id: string): ReadonlyArray<NextStep> => [
+  say(HINTS.turnEnded),
   run("send", id, HINTS.sendFollowUp),
   run("close", id, HINTS.closeIt),
 ]
@@ -109,7 +108,7 @@ const stateSteps = (
     case "done":
     case "error":
     case "aborted":
-      return finishedSteps(id, state)
+      return finishedSteps(id)
     case "blocked":
       return blockedSteps(id, kind, stateAt)
     case "exited":

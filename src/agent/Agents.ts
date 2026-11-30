@@ -125,7 +125,11 @@ export const agentsLayer: Layer.Layer<Agents, never, Runtime | Harnesses> = Laye
           return { ...out, next: nextSteps({ _tag: "Inspect", ...out, readAt }) }
         }),
 
-      close: ({ id }) => Effect.map(runtime.close(id), () => ({ id, next: nextSteps({ _tag: "Close" }) })),
+      // One runtime call, no locate first: a block closed by someone else just before is NOT_FOUND too.
+      close: ({ id }) =>
+        Effect.flatMap(runtime.close(id), (gone) =>
+          gone === undefined ? Effect.succeed({ id, next: nextSteps({ _tag: "Close" }) }) : notFound(id),
+        ),
     })
   }),
 )

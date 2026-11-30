@@ -24,7 +24,7 @@ export interface RuntimeScript {
   readonly watch?: ReadonlyArray<WatchScript>
   readonly typeText?: ReadonlyArray<Step<void>>
   readonly pressEnter?: ReadonlyArray<Step<void>>
-  readonly close?: ReadonlyArray<Step<void>>
+  readonly close?: ReadonlyArray<Step<Gone | undefined>>
 }
 
 interface RuntimeCall {

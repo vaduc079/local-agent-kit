@@ -307,4 +307,17 @@ describe("close", () => {
       }),
     ),
   )
+
+  it.effect("a block the runtime reports gone is NOT_FOUND, with the same message as send and inspect", () =>
+    withAgents({ close: [GONE], locate: [GONE] }, (agents) =>
+      Effect.all([Effect.flip(agents.close({ id: "block:B" })), Effect.flip(agents.inspect({ id: "block:B" }))]),
+    ).pipe(
+      Effect.map(({ result: [close, inspect], methods }) => {
+        expect(methods).toEqual(["close", "locate"])
+        expect(close.code).toBe("NOT_FOUND")
+        expect(close.message).toBe(inspect.message)
+        expect(close.next).toEqual([])
+      }),
+    ),
+  )
 })
