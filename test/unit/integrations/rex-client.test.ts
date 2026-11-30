@@ -127,6 +127,24 @@ describe("RexClient commands", () => {
     }),
   )
 
+  it.live("muteWindow ignores a client that has no info", () =>
+    Effect.gen(function* () {
+      const clients = {
+        clients: [
+          { client_id: "client:peer", principal: { kind: "peer" }, connection_state: "connected" },
+          { client_id: "client:shows", info: { kind: "app" }, session_ids: ["session:S"] },
+        ],
+      }
+      const { calls } = yield* withRex([{ stdout: JSON.stringify(clients) }, {}], (rex) =>
+        rex.muteWindow("session:S", "window:W"),
+      )
+      expect(calls.map((c) => c.argv.slice(1, 3))).toEqual([
+        ["client", "ls"],
+        ["-C", "client:shows"],
+      ])
+    }),
+  )
+
   it.live("muteWindow fails, and mutes nothing, when client discovery fails", () =>
     Effect.gen(function* () {
       const { result, calls } = yield* withRex([{ exit: 1 }], (rex) =>

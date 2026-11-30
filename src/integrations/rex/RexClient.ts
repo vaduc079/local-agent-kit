@@ -65,7 +65,7 @@ const Clients = Schema.Struct({
   clients: Schema.Array(
     Schema.Struct({
       client_id: Schema.String,
-      info: Schema.Struct({ kind: Schema.String }),
+      info: Schema.optionalKey(Schema.Struct({ kind: Schema.String })),
       session_ids: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
     }),
   ),
@@ -142,7 +142,7 @@ export const rexClientLayer: Layer.Layer<RexClient, never, ChildProcessSpawner> 
           Effect.flatMap(decodeJson("rex client ls", Clients)),
           Effect.flatMap(({ clients }) =>
             Effect.forEach(
-              clients.filter((c) => c.info.kind === "app" && (c.session_ids ?? []).includes(session)),
+              clients.filter((c) => c.info?.kind === "app" && (c.session_ids ?? []).includes(session)),
               (c) =>
                 Effect.ignore(exec(["-C", c.client_id, "do", "client.tab.mute", "muted=true", `window_id=${window}`])),
               { concurrency: 1, discard: true },
