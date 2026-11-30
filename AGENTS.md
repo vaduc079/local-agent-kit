@@ -1,6 +1,6 @@
 # local-agent-kit (lak)
 
-TypeScript 7 + Effect 4 CLI and MCP server that starts CLI agents (claude, codex, pi) in terminal windows and reports their lifecycle. Stateless: every call reads the runtime; the caller keeps ids and the `since` cursor. Past decisions and why: `docs/decisions.md`.
+TypeScript 7 + Effect 4 CLI and MCP server that starts CLI agents (claude, codex, pi) in terminal windows and reports their lifecycle. Stateless: every call reads the runtime; the caller keeps ids and the `since` cursor.
 
 ## Commands
 
@@ -55,4 +55,3 @@ TypeScript 7 + Effect 4 CLI and MCP server that starts CLI agents (claude, codex
 
 - README stays short and generic: nothing specific to one machine or setup.
 - No test results or live-check notes in git.
-- Record a new lasting decision in `docs/decisions.md`: decision, rejected alternatives, why.
