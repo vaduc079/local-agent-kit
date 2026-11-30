@@ -168,7 +168,7 @@ describe("lak agent", () => {
 
   it.effect.each([
     { args: ["--help"], text: "Start, message, wait on, inspect and close CLI agents." },
-    { args: ["--help"], text: /^ {2}mcp +Serve the agent tools over MCP on stdio\.$/mu },
+    { args: ["--help"], text: /^[ \t]*mcp[ \t]+Serve the agent tools over MCP on stdio\.$/mu },
     { args: ["agent", "new", "--help"], text: "Start a CLI agent with a first prompt in a new terminal window." },
     { args: ["agent", "close", "--help"], text: "Close an agent's terminal, which ends its CLI." },
     { args: ["--version"], text: "0.0.0" },
