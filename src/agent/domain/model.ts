@@ -33,7 +33,7 @@ export const NewInput = Schema.Struct({
   prompt: NonEmpty,
   label: Schema.optionalKey(
     NonEmpty.check(Schema.isPattern(/^[^-]/u)).annotate({
-      description: "Window title. Defaults to the harness name. Must not start with `-`: Rex would read it as a flag.",
+      description: "Window title. Defaults to the harness name. Must not start with `-`.",
     }),
   ),
   cwd: Schema.optionalKey(NonEmpty),
