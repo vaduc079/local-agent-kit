@@ -26,6 +26,7 @@ const examples: ReadonlyArray<readonly [string, Schema.Decoder<unknown>, unknown
       { harness: "gpt", model: "m", prompt: "hi" },
       { harness: "pi", model: "m" },
       { harness: "pi", model: "m", prompt: "" },
+      { harness: "pi", model: "m", prompt: "hi", label: "-x" },
     ],
   ],
   [

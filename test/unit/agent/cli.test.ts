@@ -233,6 +233,13 @@ describe("lak agent", () => {
         exit: 2,
         hints: [],
       },
+      {
+        name: "INVALID_ARGUMENT",
+        args: ["new", "--harness", "pi", "--model", "m", "--label=-x", "--", "hi"],
+        script: {},
+        exit: 2,
+        hints: [],
+      },
     ])("$name for $args", ({ name, args, script, exit, hints }) =>
       lak(["agent", ...args], { script }).pipe(
         Effect.map((r) => {
