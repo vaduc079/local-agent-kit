@@ -1,11 +1,13 @@
-import { describe, expect, it } from "@effect/vitest"
+import { assert, describe, expect, it } from "@effect/vitest"
 import { Effect, Fiber, Layer, Result, Sink, Stream } from "effect"
 import * as Stdio from "effect/Stdio"
-import type { AgentsShape } from "../../../src/agent/Agents.js"
+import { Agents, agentsLayer, type AgentsShape } from "../../../src/agent/Agents.js"
 import { agentError } from "../../../src/agent/domain/errors.js"
 import type { Caller } from "../../../src/agent/mcp.js"
 import { detectRuntime } from "../../../src/app/layers.js"
+import { Harnesses } from "../../../src/agent/Harness.js"
 import { mcpServer } from "../../../src/mcp/server.js"
+import { makeFakeRuntime } from "../../support/fake-runtime.js"
 
 const RUNTIME = { name: "rex", session: "session:S", window: "window:W", block: "block:B" } as const
 const SINCE = "2026-11-28T01:15:02.120000Z"
@@ -154,11 +156,19 @@ describe("tools/call inside Rex", () => {
     })
   })
 
-  it.effect("agent_close on a missing block is an isError NOT_FOUND with no hints", () => {
-    const agents = inRex({ close: ({ id }) => agentError({ code: "NOT_FOUND" }, `No agent ${id}.`) })
-    return Effect.map(call(agents, "agent_close", { id: "block:B" }), (result) => {
-      expectWire(result, true, { code: "NOT_FOUND", message: "No agent block:B.", hints: [] })
-    })
+  it.effect("agent_close on a block the runtime reports gone is an isError NOT_FOUND with no hints", () => {
+    const fake = makeFakeRuntime({ close: [{ gone: true }] })
+    const harnesses = Layer.succeed(Harnesses, { get: () => assert.fail("unexpected harness lookup") })
+    return Effect.gen(function* () {
+      const result = yield* call(Result.succeed({ callerId: "block:C", agents: yield* Agents }), "agent_close", {
+        id: "block:B",
+      })
+      expectWire(result, true, {
+        code: "NOT_FOUND",
+        message: "No agent block:B: its block is closed or the id is wrong.",
+        hints: [],
+      })
+    }).pipe(Effect.provide(Layer.provide(agentsLayer, Layer.merge(fake.layer, harnesses))))
   })
 
   it.effect("an agent error is an isError payload with rendered hints", () => {

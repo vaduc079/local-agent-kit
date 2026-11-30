@@ -41,7 +41,9 @@ describe("RexClient commands", () => {
         (rex) => rex.blockInspect("block:B"),
       )
       expect(result).toEqual({ session_id: "session:S", window_id: "window:W" })
-      expect(calls.map((c) => c.argv)).toEqual([[AUTOSTART, "block", "inspect", "-s", "block:B", "block:B", "--json"]])
+      expect(calls.map((c) => c.argv)).toEqual([
+        [AUTOSTART, "block", "inspect", "-s", "block:B", "--json", "--", "block:B"],
+      ])
     }),
   )
 
@@ -175,7 +177,19 @@ describe("RexClient commands", () => {
       )
       expect(calls.map((c) => c.argv)).toEqual([
         [AUTOSTART, "send-key", "-s", "session:S", "-b", "block:B", "enter"],
-        [AUTOSTART, "block", "close", "-s", "block:B", "block:B"],
+        [AUTOSTART, "block", "close", "-s", "block:B", "--", "block:B"],
+      ])
+    }),
+  )
+
+  it.live("blockClose and blockInspect pass a dash-leading id as an operand, after --", () =>
+    Effect.gen(function* () {
+      const { calls } = yield* withRex([{ exit: 3 }], (rex) =>
+        Effect.andThen(Effect.flip(rex.blockClose("--help")), Effect.flip(rex.blockInspect("--help"))),
+      )
+      expect(calls.map((c) => c.argv)).toEqual([
+        [AUTOSTART, "block", "close", "-s", "--help", "--", "--help"],
+        [AUTOSTART, "block", "inspect", "-s", "--help", "--json", "--", "--help"],
       ])
     }),
   )

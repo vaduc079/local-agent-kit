@@ -1,14 +1,13 @@
 import { NodeServices } from "@effect/platform-node"
 import { describe, expect, it } from "@effect/vitest"
 import { Console, type Duration, Effect, Fiber, Layer, Result, Sink, Stdio, Stream } from "effect"
-import { Command } from "effect/cli"
 import { TestClock } from "effect/testing"
 import { agentsLayer } from "../../../src/agent/Agents.js"
-import { agentCommand, runCli, type DetectedServices } from "../../../src/agent/cli.js"
+import { runCli, type DetectedServices } from "../../../src/agent/cli.js"
 import { agentError } from "../../../src/agent/domain/errors.js"
 import type { RexSnapshot, RuntimeInfo } from "../../../src/agent/domain/model.js"
 import { Harnesses } from "../../../src/agent/Harness.js"
-import { mcpCommand } from "../../../src/mcp/server.js"
+import { rootCommand } from "../../../src/app/root-command.js"
 import { makeFakeRuntime, type RuntimeScript } from "../../support/fake-runtime.js"
 
 const AT: RuntimeInfo = { name: "rex", session: "session:S", window: "window:W", block: "block:B" }
@@ -43,8 +42,7 @@ const lak = (args: ReadonlyArray<string>, { script = {}, detected, stdin = "", a
         callerId: "block:C",
         layer: Layer.provideMerge(agentsLayer, Layer.merge(fake.layer, harnesses)),
       })
-    const command = Command.make("lak").pipe(Command.withSubcommands([agentCommand(services), mcpCommand({})]))
-    const fiber = yield* runCli(command, args).pipe(
+    const fiber = yield* runCli(rootCommand(services, {}), args).pipe(
       Effect.provide(
         Layer.merge(
           NodeServices.layer,
@@ -170,7 +168,7 @@ describe("lak agent", () => {
 
   it.effect.each([
     { args: ["--help"], text: "Start, message, wait on, inspect and close CLI agents." },
-    { args: ["--help"], text: "mcp      Serve the agent tools over MCP on stdio." },
+    { args: ["--help"], text: /^ {2}mcp +Serve the agent tools over MCP on stdio\.$/mu },
     { args: ["agent", "new", "--help"], text: "Start a CLI agent with a first prompt in a new terminal window." },
     { args: ["agent", "close", "--help"], text: "Close an agent's terminal, which ends its CLI." },
     { args: ["--version"], text: "0.0.0" },
@@ -179,7 +177,7 @@ describe("lak agent", () => {
     lak(args).pipe(
       Effect.map(({ exit, stdout, stderr }) => {
         expect({ exit, stderr }).toEqual({ exit: 0, stderr: "" })
-        expect(stdout).toContain(text)
+        expect(stdout).toMatch(text)
       }),
     ),
   )

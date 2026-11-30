@@ -162,18 +162,15 @@ export const agentCommand = (detected: DetectedServices) => {
 /**
  * Help (asked for, or a bare command with no subcommand) and `--version` only; every other CLI error
  * becomes one JSON line on stderr. With `renderErrors` on, Effect sends a parse error as
- * `InvalidInvocation`, which this drops, so `Help` is only ever a real help request.
+ * `InvalidInvocation`, which this drops, so `Help` is only ever a real help request. A bare command
+ * still fails, with a `ShowHelp` that has no errors, after its help is printed.
  */
 const presenter = CliOutput.layerPresenter({
   present: (event) =>
     event._tag === "Help" || event._tag === "Version" ? CliOutput.defaultPresenter.present(event) : Effect.void,
 })
 
-/** A bare `lak` or `lak agent`: Effect fails it with an empty `ShowHelp` after printing the help. */
-const isImplicitHelp = (e: CliError.CliError): boolean => e._tag === "ShowHelp" && e.errors.length === 0
-
-const cliErrorMessage = (e: CliError.CliError): string =>
-  (e._tag === "ShowHelp" ? e.errors : [e]).map((x) => x.message).join("; ")
+const reportError = (error: AgentError) => Effect.as(writeLine("stderr", error.payload(renderCliStep)), error.exit)
 
 const cliConfig = CliConfig.layer({ builtIns: [GlobalFlag.Help, GlobalFlag.Version] })
 
@@ -185,9 +182,10 @@ export const runCli = <Name extends string, Input, R, ContextInput>(
     Effect.as(0),
     Effect.catch((e) => {
       if (e instanceof TimedOut) return Effect.succeed(3)
-      if (CliError.isCliError(e) && isImplicitHelp(e)) return Effect.succeed(0)
-      const error = CliError.isCliError(e) ? agentError({ code: "INVALID_ARGUMENT" }, cliErrorMessage(e)) : e
-      return Effect.as(writeLine("stderr", error.payload(renderCliStep)), error.exit)
+      if (!CliError.isCliError(e)) return reportError(e)
+      const errors = e._tag === "ShowHelp" ? e.errors : [e]
+      if (errors.length === 0) return Effect.succeed(0)
+      return reportError(agentError({ code: "INVALID_ARGUMENT" }, errors.map((x) => x.message).join("; ")))
     }),
     Effect.provide([presenter, cliConfig]),
   )
