@@ -17,7 +17,7 @@ export interface Derived {
   readonly state_at: number | null
   readonly kind?: BlockedKind
   readonly exit_code?: number
-  /** `app` and `msg` of the record that was picked (§3), when it reports a string. */
+  /** `app` and `msg` of the record that was picked, when it reports a string. */
   readonly app?: string
   readonly msg?: string
   /**
@@ -39,7 +39,7 @@ interface Candidate {
   readonly record: RexRecord
 }
 
-/** §3 tie order at equal `updated_at`: child blocked > child error > root (any root state). */
+/** Tie order at equal `updated_at`: child blocked > child error > root (any root state). */
 const rank = (c: Candidate): number => (c.isRoot ? 1 : c.state === "blocked" ? 3 : 2)
 
 const beats = (c: Candidate, best: Candidate): boolean =>

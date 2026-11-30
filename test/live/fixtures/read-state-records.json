@@ -1,5 +1,5 @@
 {
-  "block:01a22338-32a2-793f-85da-2b511b1ac972": {
+  "block:44444444-4444-7444-8444-444444444444": {
     "records": [
       {
         "app": "probe",
@@ -20,7 +20,7 @@
       "path": "/bin/bash",
       "pid": 29189,
       "user": "user",
-      "user_id": 504
+      "user_id": 1000
     },
     "last_exit": null
   }

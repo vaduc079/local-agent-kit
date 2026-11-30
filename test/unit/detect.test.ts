@@ -7,8 +7,8 @@ import { appLayer, detectRuntime } from "../../src/app/layers.js"
 
 describe("detectRuntime", () => {
   it("selects Rex from a non-empty REX_BLOCK and keeps the caller's id", () => {
-    const detected = detectRuntime({ REX_BLOCK: "block:01a2" })
-    expect(Result.isSuccess(detected) && detected.success.callerId).toBe("block:01a2")
+    const detected = detectRuntime({ REX_BLOCK: "block:1" })
+    expect(Result.isSuccess(detected) && detected.success.callerId).toBe("block:1")
   })
 
   it.each([{ env: {} }, { env: { REX_BLOCK: "" } }])(
@@ -25,7 +25,7 @@ describe("detectRuntime", () => {
 
 describe("appLayer", () => {
   it("builds Agents and Runtime on the detected runtime without calling it", async () => {
-    const detected = Result.getOrThrow(detectRuntime({ REX_BLOCK: "block:01a2" }))
+    const detected = Result.getOrThrow(detectRuntime({ REX_BLOCK: "block:1" }))
     const services = Effect.gen(function* () {
       return [yield* Agents, yield* Runtime]
     }).pipe(Effect.provide(Layer.provide(appLayer(detected), NodeServices.layer)))

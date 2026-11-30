@@ -1,6 +1,6 @@
 import type { BlockedKind, State, WaitReason } from "./model.js"
 
-/** Typed next step (§5). Entry points render it: CLI syntax in `agent/cli.ts`, MCP in `agent/mcp.ts`. */
+/** Typed next step. Entry points render it: CLI syntax in `agent/cli.ts`, MCP in `agent/mcp.ts`. */
 export type NextStep =
   | {
       readonly _tag: "Run"
@@ -55,7 +55,7 @@ export type ErrorOutcome =
     }
   | { readonly code: "RUNTIME_UNAVAILABLE" | "RUNTIME_NOT_DETECTED" | "NOT_FOUND" | "INVALID_ARGUMENT" }
 
-// Hint wording: edit here only. Order follows the §5 table.
+// Hint wording: edit here only. Order follows the outcome table in `nextSteps`.
 const HINTS = {
   waitNext: "To wait until it finishes its turn or needs input, you can run this in the background:",
   turnEnded: "You can check its output.",
@@ -139,7 +139,7 @@ const errorSteps = (e: ErrorOutcome): ReadonlyArray<NextStep> => {
   }
 }
 
-/** The §5 outcome table. */
+/** The outcome table: which next steps each outcome suggests. */
 export const nextSteps = (o: Outcome): ReadonlyArray<NextStep> => {
   switch (o._tag) {
     case "New":

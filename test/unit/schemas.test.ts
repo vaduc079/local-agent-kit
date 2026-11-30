@@ -7,7 +7,7 @@ const ok = (schema: Schema.Decoder<unknown>, input: unknown) =>
 
 const T = "2026-11-28T01:15:02.120000Z"
 const OFFSET = "2026-11-28T08:15:02.120000+07:00"
-const id = "block:01a226ce-029f-73ef-8e44-85ef762212e8"
+const id = "block:11111111-1111-7111-8111-111111111111"
 const runtime = { name: "rex", session: "session:1", window: "window:1", block: id }
 const record = {
   id: "",
@@ -157,7 +157,7 @@ describe("WaitOutput is a status-coupled union", () => {
   })
 })
 
-describe("Observation line types (wait-agent.lua, §4)", () => {
+describe("Observation line types (wait-agent.lua)", () => {
   const snapshot = { type: "snapshot", records: [record], child: { pid: 1 }, last_exit: null }
   const lines: ReadonlyArray<readonly [string, unknown]> = [
     ["snapshot", snapshot],

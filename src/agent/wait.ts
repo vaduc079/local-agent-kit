@@ -15,7 +15,7 @@ const monotonicMillis = Effect.map(Clock.monotonicTimeNanos, (nanos) => Number(n
 
 type Wake = Extract<WakeDecision, { readonly wake: true }>
 
-/** The §4 output without `hints`: the entry point renders `next`. */
+/** The wait output without `hints`: the entry point renders `next`. */
 export type WaitDone =
   | {
       readonly status: "woke"

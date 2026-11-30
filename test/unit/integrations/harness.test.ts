@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process"
-import { readFileSync, realpathSync } from "node:fs"
+import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { describe, expect, it } from "@effect/vitest"
@@ -45,11 +45,13 @@ describe("start argv", () => {
   })
 })
 
-const piArgsPath = (): string => {
+const piArgsPath = (): string | undefined => {
   const onPath = spawnSync("sh", ["-c", "command -v pi"], { encoding: "utf8" }).stdout.trim()
   const agentDir = onPath === "" ? join(homedir(), ".pi", "agent") : dirname(dirname(realpathSync(onPath)))
-  const version = readFileSync(join(agentDir, "install", "current-version"), "utf8").trim()
-  return join(
+  const versionFile = join(agentDir, "install", "current-version")
+  if (!existsSync(versionFile)) return undefined
+  const version = readFileSync(versionFile, "utf8").trim()
+  const path = join(
     agentDir,
     "install",
     "releases",
@@ -61,7 +63,10 @@ const piArgsPath = (): string => {
     "cli",
     "args.js",
   )
+  return existsSync(path) ? path : undefined
 }
+
+const piArgs = piArgsPath()
 
 type PiParsed = {
   messages: ReadonlyArray<string>
@@ -85,9 +90,9 @@ const piFixtures: ReadonlyArray<{ name: string; prompt: string; message: string 
   { name: "ordinary prompt", prompt: "a normal prompt", message: "a normal prompt" },
 ]
 
-describe("pi argv against pi's real parser", () => {
+describe.skipIf(piArgs === undefined)("pi argv against pi's real parser", () => {
   it.each(piFixtures)("delivers $name as the one message", async ({ prompt, message }) => {
-    const { parseArgs } = (await import(piArgsPath())) as { parseArgs: (args: ReadonlyArray<string>) => PiParsed }
+    const { parseArgs } = (await import(piArgs!)) as { parseArgs: (args: ReadonlyArray<string>) => PiParsed }
     const parsed = parseArgs(piHarness.start({ model: "p/m", prompt }).slice(1))
     expect(parsed.model).toBe("p/m")
     expect(parsed.help).toBeUndefined()

@@ -70,7 +70,7 @@ const expectWire = (result: any, isError: boolean, payload: object) => {
 }
 
 describe("initialize and tools/list", () => {
-  it.effect("give the §5 instructions and exactly the four tools with their §5 descriptions and object roots", () =>
+  it.effect("give the instructions and exactly the four tools with their descriptions and object roots", () =>
     Effect.map(exchange(outsideRex, { method: "tools/list" }), (r) => {
       expect(r.get(0).instructions).toBe(
         "local-agent-kit starts CLI agents (claude, codex, pi) in terminal windows. To be woken when an agent needs you, run `lak agent wait <id> --since <since>` as a background shell command, one per agent, and end your turn. It reports their lifecycle: idle, working, done, blocked, error, exited, closed. A wait returns when an agent shows a new lifecycle state, not when your message is answered. It keeps no records: keep the ids you get. It never reads what an agent produced; check that yourself. Only one party should type into an agent at a time. Every result has hints with the next useful calls.",

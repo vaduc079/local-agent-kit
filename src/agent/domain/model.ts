@@ -14,7 +14,7 @@ export const BlockedKind = Schema.Literals(["permission", "question", "auth"])
 export type BlockedKind = typeof BlockedKind.Type
 export const isBlockedKind = Schema.is(BlockedKind)
 
-/** The runtime's own id (a Rex block id such as `block:01a2…`); lak adds no prefix (§2). */
+/** The runtime's own id (a Rex block id such as `block:<uuid>`); lak adds no prefix. */
 const AgentId = NonEmpty
 
 export const RuntimeInfo = Schema.Struct({

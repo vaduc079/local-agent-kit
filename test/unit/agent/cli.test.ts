@@ -195,7 +195,7 @@ describe("lak agent", () => {
     ),
   )
 
-  describe("errors: one JSON line on stderr, nothing on stdout, and the §5 exit", () => {
+  describe("errors: one JSON line on stderr, nothing on stdout, and the outcome's exit code", () => {
     it.effect.each([
       {
         name: "BLOCKED",

@@ -17,7 +17,7 @@ export const mcpServer = (caller: Result.Result<Caller, AgentError>) =>
     registrations: agentTools(caller),
   })
 
-/** `lak mcp`: answers `initialize` and `tools/list` even when no runtime is detected (§2). */
+/** `lak mcp`: answers `initialize` and `tools/list` even when no runtime is detected. */
 export const serveMcp = (env: Readonly<Record<string, string | undefined>>) =>
   Layer.launch(
     Result.match(detectRuntime(env), {

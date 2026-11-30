@@ -82,7 +82,7 @@ const until = async (what: string, check: () => boolean, ms = 60_000): Promise<v
 
 /**
  * Waits for the turn that `since` starts, then checks no second wake follows within 15 s. pi reports `done`
- * twice about a second apart (technical-design §4 edge 3), so for pi one more `done` within 3 s is allowed.
+ * twice about a second apart, so for pi one more `done` within 3 s is allowed.
  */
 const turnEndsOnce = async (harness: Harness, id: string, since: string): Promise<void> => {
   const woke = await startWait(id, since, TURN)
@@ -117,7 +117,7 @@ describe.skipIf(!ENABLED)("harness checks (live Rex, real CLIs)", () => {
         const started = lak(["agent", "new", "--harness", harness, "--model", model, "--", FIVE])
         expect(started.code).toBe(0)
         id = started.out["id"] as string
-        // Codex ending its turn with `idle` would read as `aborted` here, not `done` (§6 assumption).
+        // Codex ending its turn with `idle` would read as `aborted` here, not `done`.
         await turnEndsOnce(harness, id, started.out["since"] as string)
         expect(screen(id)).toContain("FIVE")
       },

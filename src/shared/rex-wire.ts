@@ -31,7 +31,7 @@ export const RexSnapshot = Schema.Struct({
 })
 export type RexSnapshot = typeof RexSnapshot.Type
 
-/** One stdout line of `wait-agent.lua` (§4). */
+/** One stdout line of `wait-agent.lua`. */
 export const Observation = Schema.Union([
   Schema.Struct({ type: Schema.Literal("snapshot"), ...RexSnapshot.fields }),
   Schema.Struct({ type: Schema.Literal("status"), id: Schema.String, record: RexRecord }),

@@ -39,7 +39,7 @@ describe("blocked hint grammar", () => {
   })
 })
 
-describe("§5 outcome table", () => {
+describe("outcome table", () => {
   it("new → wait(id, returned since)", () => expect(shape({ _tag: "New", id, since: T })).toEqual([run("wait", T)]))
   it("send → wait(id, returned since)", () => expect(shape({ _tag: "Send", id, since: T })).toEqual([run("wait", T)]))
 
@@ -107,7 +107,7 @@ describe("§5 outcome table", () => {
     expect(shape(err({ code: "INVALID_ARGUMENT" }))).toEqual([])
   })
 
-  it("every §5 row, as the caller reads it", () => {
+  it("every outcome row, as the caller reads it", () => {
     const rows: Array<[string, Outcome]> = [
       ["new, send", { _tag: "New", id, since: T }],
       ["wait woke done", woke("done")],
