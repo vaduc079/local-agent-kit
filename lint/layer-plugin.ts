@@ -8,11 +8,12 @@ const CLIENT = /^(client|[A-Z][A-Za-z0-9]*Client)\.ts$/
 const ALLOWED: Readonly<Record<string, ReadonlyArray<string>>> = {
   "agent/domain": ["agent/domain", "shared"],
   agent: ["agent", "agent/domain", "shared"],
-  mcp: ["mcp", "agent", "agent/domain", "app", "shared"],
+  mcp: ["mcp", "agent", "agent/domain", "app", "app/layers.ts", "shared"],
   "integration adapter": ["own integration", "agent", "agent/domain", "shared"],
   "integration client": ["own integration", "shared"],
   shared: ["shared"],
-  app: ["app", "mcp", "agent", "agent/domain", "own integration", "other integration", "shared"],
+  app: ["app", "app/layers.ts", "mcp", "agent", "agent/domain", "shared"],
+  "app/layers.ts": ["app", "mcp", "agent", "agent/domain", "own integration", "other integration", "shared"],
 }
 
 interface Place {
@@ -25,6 +26,7 @@ const placeOf = (file: string): Place => {
   const [top = "", sub = "", name = ""] = path.split("/")
   if (path.startsWith("..")) return { layer: "outside src" }
   if (top === "bin.ts") return { layer: "app" }
+  if (path === "app/layers.ts") return { layer: "app/layers.ts" }
   if (top === "agent") return { layer: sub === "domain" ? "agent/domain" : "agent" }
   if (top === "integrations") {
     return { layer: CLIENT.test(name) ? "integration client" : "integration adapter", tool: sub }
@@ -32,13 +34,8 @@ const placeOf = (file: string): Place => {
   return { layer: top }
 }
 
-interface Source {
-  readonly type: string
-  readonly value?: unknown
-}
-
 interface ImportNode {
-  readonly source?: Source | null
+  readonly source?: { readonly value?: unknown } | null
 }
 
 interface Context {

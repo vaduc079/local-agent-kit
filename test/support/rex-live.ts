@@ -1,7 +1,7 @@
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { existsSync, readFileSync, rmSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { basename, dirname, isAbsolute, join } from "node:path"
 
 export type Target = { session: string; block: string }
 
@@ -142,16 +142,16 @@ export const startWatch = (target: Target, script: string, options: { server?: s
  */
 export const serverFolder = (address: string): string => {
   const status = rexResult(["server", "status", "--json"])
-  const logPath = status.status === 0 ? (JSON.parse(status.stdout) as { log_path?: string }).log_path : undefined
-  if (logPath === undefined) {
+  const logPath = status.status === 0 ? (JSON.parse(status.stdout) as { log_path?: unknown }).log_path : undefined
+  const isServersLog = typeof logPath === "string" && isAbsolute(logPath) && basename(dirname(logPath)) === "servers"
+  if (!isServersLog) {
     throw new Error(
-      `cannot locate Rex's servers/ folder (server status exited ${String(status.status)}): ${status.stderr.trim()}`,
+      `cannot locate Rex's servers/ folder (server status exited ${String(status.status)}, log_path ${JSON.stringify(logPath)}): ${status.stderr.trim()}`,
     )
   }
   return join(dirname(logPath), createHash("sha256").update(address).digest("hex"))
 }
 
-/** Remove a throwaway server's folder after checking its `runtime.json` names that exact address. */
 export const removeServerFolder = (folder: string, address: string): void => {
   if (existsSync(folder)) {
     const endpoint = (JSON.parse(readFileSync(join(folder, "runtime.json"), "utf8")) as { endpoint?: string }).endpoint

@@ -21,7 +21,6 @@ const throwaway = new Throwaway()
 const watches: Array<Watch> = []
 const servers: Array<ChildProcess> = []
 const serverExits: Array<Promise<unknown>> = []
-const serverAddresses: Array<string> = []
 const serverFolders: Array<{ folder: string; address: string }> = []
 const tempDirs: Array<string> = []
 
@@ -56,7 +55,7 @@ describe("wait-agent.lua (live Rex)", () => {
     await Promise.all(serverExits)
     for (const { folder, address } of serverFolders) attempt(() => removeServerFolder(folder, address))
     for (const dir of tempDirs) attempt(() => rmSync(dir, { recursive: true, force: true }))
-    attempt(() => throwaway.cleanup(new Set(serverAddresses)))
+    attempt(() => throwaway.cleanup(new Set(serverFolders.map(({ address }) => address))))
     if (failures.length > 0) throw new AggregateError(failures, "live test cleanup failed")
   })
 
@@ -210,7 +209,6 @@ describe("wait-agent.lua (live Rex)", () => {
     const socket = join(dir, "rex.sock")
     const address = `unix://${socket}`
     serverFolders.push({ folder: serverFolder(address), address })
-    serverAddresses.push(address)
     const server = spawn(
       "rex",
       ["server", "run", "--listen", address, "--state-dir", join(dir, "state"), "--restore=false"],
