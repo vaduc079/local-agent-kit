@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { rex, rexResult, Throwaway, type Target } from "../support/rex-live.js"
 
 // These checks start real claude, codex and pi agents and spend model calls, so they run only with
-// LAK_LIVE_HARNESS=1. LAK_LIVE_HARNESS_ONLY=claude,pi narrows the harnesses. See test/live/README.md.
+// LAK_LIVE_HARNESS=1. LAK_LIVE_HARNESS_ONLY=claude,pi narrows the harnesses. Run `pnpm build` first.
 // @effect-diagnostics-next-line processEnv:off
 const ENABLED = process.env["LAK_LIVE_HARNESS"] === "1"
 // @effect-diagnostics-next-line processEnv:off
