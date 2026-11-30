@@ -57,7 +57,7 @@ export type ErrorOutcome =
 
 // Hint wording: edit here only. Order follows the §5 table.
 const HINTS = {
-  waitNext: "To wait until it finishes its turn or needs input, you can run:",
+  waitNext: "To wait until it finishes its turn or needs input, you can run this in the background:",
   turnEnded: "You can check its output.",
   sendFollowUp: "To send a follow-up, you can run:",
   closeIt: "To close it, you can run:",
