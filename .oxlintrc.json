@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["typescript", "import", "oxc", "eslint", "unicorn", "node"],
+  "plugins": ["typescript", "import", "oxc", "eslint", "unicorn", "node", "vitest"],
   "jsPlugins": ["./lint/naming-plugin.ts", "./lint/layer-plugin.ts"],
   "categories": {
     "correctness": "error",
@@ -19,6 +19,7 @@
     "import/no-self-import": "error",
     "eslint/no-console": "error",
     "eslint/no-var": "error",
+    "unicorn/no-abusive-eslint-disable": "error",
     "eslint/no-underscore-dangle": "off",
     "typescript/no-unused-vars": [
       "error",
@@ -39,7 +40,15 @@
     {
       "files": ["test/**"],
       "rules": {
-        "eslint/no-console": "off"
+        "eslint/no-console": "off",
+        "vitest/no-focused-tests": "error",
+        "vitest/no-disabled-tests": "error",
+        "vitest/expect-expect": "off",
+        "vitest/no-conditional-expect": "off",
+        "vitest/no-conditional-tests": "off",
+        "vitest/no-standalone-expect": "off",
+        "vitest/require-to-throw-message": "off",
+        "vitest/valid-expect": "off"
       }
     },
     {

@@ -145,7 +145,7 @@ export const rexClientLayer: Layer.Layer<RexClient, never, ChildProcessSpawner> 
               clients.filter((c) => c.info.kind === "app" && (c.session_ids ?? []).includes(session)),
               (c) =>
                 Effect.ignore(exec(["-C", c.client_id, "do", "client.tab.mute", "muted=true", `window_id=${window}`])),
-              { discard: true },
+              { concurrency: 1, discard: true },
             ),
           ),
         ),

@@ -65,7 +65,8 @@
                 "asyncFunction": "error",
                 "newPromise": "error",
                 "globalTimers": "error",
-                "globalRandom": "error"
+                "globalRandom": "error",
+                "missingConcurrencyOption": "error"
               }
             }
           }

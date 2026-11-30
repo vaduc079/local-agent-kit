@@ -108,6 +108,6 @@ export const agentTools = (caller: Result.Result<Caller, AgentError>): Layer.Lay
   Layer.effectDiscard(
     Effect.gen(function* () {
       const server = yield* McpServer.McpServer
-      yield* Effect.forEach(TOOLS, (make) => server.addTool(make(caller)), { discard: true })
+      yield* Effect.forEach(TOOLS, (make) => server.addTool(make(caller)), { concurrency: 1, discard: true })
     }),
   )
