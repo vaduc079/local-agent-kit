@@ -43,8 +43,33 @@
           "processEnvInEffect": "error",
           "unknownInEffectCatch": "warning",
           "globalErrorInEffectFailure": "warning",
-          "globalConsoleInEffect": "warning"
-        }
+          "globalConsoleInEffect": "warning",
+          "tryCatchInEffectGen": "error",
+          "globalTimersInEffect": "error",
+          "runEffectInsideEffect": "error",
+          "catchUnfailableEffect": "error",
+          "effectTryWithoutCatch": "error",
+          "unsafeEffectTypeAssertion": "error",
+          "anyUnknownInErrorContext": "error",
+          "floatingEffectInVitest": "error",
+          "multipleEffectProvide": "error",
+          "returnEffectInGen": "error",
+          "effectInVoidSuccess": "error",
+          "globalErrorInEffectCatch": "error"
+        },
+        "overrides": [
+          {
+            "include": ["src/**/*.ts"],
+            "options": {
+              "diagnosticSeverity": {
+                "asyncFunction": "error",
+                "newPromise": "error",
+                "globalTimers": "error",
+                "globalRandom": "error"
+              }
+            }
+          }
+        ]
       }
     ]
   },

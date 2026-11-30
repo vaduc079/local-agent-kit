@@ -9,7 +9,6 @@ Needs Node 26 and pnpm 12 (`.mise.toml`). Agent commands must run inside a Rex t
 ```sh
 pnpm install --frozen-lockfile
 pnpm build
-chmod +x dist/bin.js
 mkdir -p ~/.local/bin
 ln -sf "$PWD/dist/bin.js" ~/.local/bin/lak   # any directory on your PATH works
 lak --help
