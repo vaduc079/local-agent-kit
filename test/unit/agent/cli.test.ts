@@ -82,7 +82,7 @@ describe("lak agent", () => {
           state: "idle",
           state_at: null,
           hints: [
-            "To wait until it finishes its turn or needs input, you can run:",
+            "To wait until it finishes its turn or needs input, you can run this in the background:",
             `lak agent wait block:B --since ${NOW}`,
           ],
         })
@@ -145,7 +145,7 @@ describe("lak agent", () => {
           id: "block:B",
           since: NOW,
           hints: [
-            "To wait until it finishes its turn or needs input, you can run:",
+            "To wait until it finishes its turn or needs input, you can run this in the background:",
             `lak agent wait block:B --since ${NOW}`,
           ],
         })

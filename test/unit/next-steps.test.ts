@@ -130,7 +130,7 @@ describe("§5 outcome table", () => {
       [
         {
           "hints": [
-            "To wait until it finishes its turn or needs input, you can run:",
+            "To wait until it finishes its turn or needs input, you can run this in the background:",
             "<run wait id since=T>",
           ],
           "row": "new, send",
@@ -210,7 +210,7 @@ describe("§5 outcome table", () => {
         },
         {
           "hints": [
-            "To wait until it finishes its turn or needs input, you can run:",
+            "To wait until it finishes its turn or needs input, you can run this in the background:",
             "<run wait id since=T>",
           ],
           "row": "inspect idle",
