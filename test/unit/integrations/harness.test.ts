@@ -16,8 +16,6 @@ describe("start argv", () => {
         "claude",
         "--model",
         "opus",
-        "--permission-mode",
-        "auto",
         "--",
         "-n --flag  x",
       ]
@@ -29,7 +27,6 @@ describe("start argv", () => {
         "codex",
         "--model",
         "gpt-5",
-        "--approve-for-me",
         "--",
         "-n --flag  x",
       ]
