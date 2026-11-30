@@ -23,7 +23,6 @@ const HARNESSES: ReadonlyArray<{ harness: Harness; model: string; quit: string }
 ]
 
 const FIVE = "What is 2 + 3? Reply with only the number as an uppercase English word."
-const DASH_START_FAILS: ReadonlySet<Harness> = new Set(["claude", "codex"])
 
 type Out = Record<string, any>
 
@@ -125,9 +124,7 @@ describe.skipIf(!ENABLED)("harness checks (live Rex, real CLIs)", () => {
       TURN_MS + 30_000,
     )
 
-    // claude and codex parse a dash-leading positional as an option and exit (1 and 2), because lak puts
-    // no `--` before the prompt (§6 assumption failed; README). `it.fails` flips once lak adds the `--`.
-    ;(DASH_START_FAILS.has(harness) ? it.fails : it)(
+    it(
       "takes a dash-leading start prompt as the prompt",
       async () => {
         const started = lak([
