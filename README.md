@@ -32,9 +32,9 @@ env_vars = ["REX_BLOCK", "REX_SERVER"]
 
 ## Use
 
-CLI: `lak agent new|send|wait|inspect|close`. MCP offers all but `wait`, which runs from the shell.
+CLI: `lak agent new|send|type|wait|inspect|close`. MCP offers all but `wait`, which runs from the shell.
 
-- After `new` or `send`, run `lak agent wait <id> --since <since>` in the background, one per agent.
+- After `new`, `send` or `type`, run `lak agent wait <id> --since <since>` in the background, one per agent.
 - A wait returns on a lifecycle change or times out (default 2h).
 - Only one party types into an agent at a time.
 - From Codex's shell, `lak agent wait` needs a sandbox that allows network access, to reach the Rex socket.

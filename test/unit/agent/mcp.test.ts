@@ -16,6 +16,7 @@ const unexpected = () => Effect.die("unexpected call")
 const stubAgents = (methods: Partial<AgentsShape>): AgentsShape => ({
   new: unexpected,
   send: unexpected,
+  type: unexpected,
   inspect: unexpected,
   close: unexpected,
   ...methods,
@@ -70,18 +71,20 @@ const expectWire = (result: any, isError: boolean, payload: object) => {
 }
 
 describe("initialize and tools/list", () => {
-  it.effect("give the instructions and exactly the four tools with their descriptions and object roots", () =>
+  it.effect("give the instructions and exactly the five tools with their descriptions and object roots", () =>
     Effect.map(exchange(outsideRex, { method: "tools/list" }), (r) => {
       expect(r.get(0).instructions).toBe(
-        "local-agent-kit starts CLI agents (claude, codex, pi) in terminal windows. To be woken when an agent needs you, run `lak agent wait <id> --since <since>` as a background shell command, one per agent, and end your turn. It reports their lifecycle: idle, working, done, blocked, error, exited, closed. A wait returns when an agent shows a new lifecycle state, not when your message is answered. It keeps no records: keep the ids you get. It never reads what an agent produced; check that yourself. Only one party should type into an agent at a time. Every result has hints with the next useful calls.",
+        "Starts CLI agents (claude, codex, pi) in terminal windows, types into them, and reports their lifecycle: idle, working, done, blocked, error, exited, closed. It keeps no records and never reads their output. To be woken on a change, run `lak agent wait <id> --since <since>` in the background; there is no wait tool.",
       )
       const tools: Array<any> = r.get(1).tools
-      expect(tools).toHaveLength(4)
+      expect(tools).toHaveLength(5)
       expect(Object.fromEntries(tools.map((t) => [t.name, t.description]))).toEqual({
         agent_new:
           "Start a CLI agent (claude, codex or pi) with a first prompt in a new terminal window. Returns its id and since. To be woken, run `lak agent wait <id> --since <since>` in the background.",
         agent_send:
-          "Type a message into an agent's prompt and press Enter. Refused while it is blocked, because the text would answer its prompt, and after its CLI exited. Only one party should type into an agent at a time. Returns since for the next wait.",
+          "Type a message into an agent's prompt and press Enter. Refused while the agent is blocked, such as at a permission request; to answer that prompt, use agent_type instead. Refused after its CLI has exited. Only one party should type into an agent at a time. Returns since for the next wait.",
+        agent_type:
+          "Type text into an agent's terminal as is, such as an answer to its prompt. Never presses Enter or checks its state, so the text goes to whatever has focus: read its terminal first. Returns since for the next wait.",
         agent_inspect:
           "Show one agent's current lifecycle state, when it changed, where it runs, and the app and message it reports.",
         agent_close: "Close an agent's terminal, which ends its CLI.",
@@ -99,7 +102,13 @@ describe("initialize and tools/list", () => {
   ])("an offer of $offered negotiates $negotiated and keeps every outputSchema", ({ offered, negotiated }) =>
     Effect.map(exchange(outsideRex, { method: "tools/list" }, offered), (r) => {
       expect(r.get(0).protocolVersion).toBe(negotiated)
-      expect(r.get(1).tools.map((t: any) => t.outputSchema?.type)).toEqual(["object", "object", "object", "object"])
+      expect(r.get(1).tools.map((t: any) => t.outputSchema?.type)).toEqual([
+        "object",
+        "object",
+        "object",
+        "object",
+        "object",
+      ])
     }),
   )
 })
@@ -171,6 +180,34 @@ describe("tools/call inside Rex", () => {
     }).pipe(Effect.provide(Layer.provide(agentsLayer, Layer.merge(fake.layer, harnesses))))
   })
 
+  it.effect("a blocked agent_send points to agent_type, which types the answer as is", () => {
+    const blocked = {
+      records: [{ state: "blocked", kind: "permission", updated_at: SINCE }],
+      child: { pid: 1 },
+      last_exit: null,
+    }
+    const fake = makeFakeRuntime({ locate: [RUNTIME], read: [blocked], typeText: [undefined] })
+    const harnesses = Layer.succeed(Harnesses, { get: () => assert.fail("unexpected harness lookup") })
+    return Effect.gen(function* () {
+      const caller = Result.succeed({ callerId: "block:C", agents: yield* Agents })
+      const refused = yield* call(caller, "agent_send", { id: "block:B", message: "hi" })
+      expect(refused.isError).toBe(true)
+      expect(refused.structuredContent.hints).toContain('agent_type {"id":"block:B","text":"<text>"}')
+
+      const typed = yield* call(caller, "agent_type", { id: "block:B", text: "1" })
+      expect(fake.calls.filter((c) => c.method === "typeText").map((c) => c.args)).toEqual([[RUNTIME, "1"]])
+      const since = typed.structuredContent.since
+      expectWire(typed, false, {
+        id: "block:B",
+        since,
+        hints: [
+          "To wait until it finishes its turn or needs input, you can run this in the background:",
+          `lak agent wait block:B --since ${since}`,
+        ],
+      })
+    }).pipe(Effect.provide(Layer.provide(agentsLayer, Layer.merge(fake.layer, harnesses))))
+  })
+
   it.effect("an agent error is an isError payload with rendered hints", () => {
     const agents = inRex({
       send: ({ id }) => agentError({ code: "NOT_LIVE", id }, "quit"),
@@ -186,6 +223,7 @@ describe("tools/call inside Rex", () => {
 
   it.effect.each([
     { name: "agent_send", args: { id: "block:B" } },
+    { name: "agent_type", args: { id: "block:B", text: "" } },
     { name: "agent_new", args: { harness: "vim", model: "m", prompt: "hi" } },
     { name: "agent_new", args: { harness: "pi", model: "m", prompt: "hi", label: "-x" } },
     { name: "agent_inspect", args: { id: "" } },

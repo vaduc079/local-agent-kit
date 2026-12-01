@@ -153,6 +153,28 @@ describe("lak agent", () => {
     ),
   )
 
+  it.effect(
+    "type types a dash-leading answer into a blocked agent as is, without reading its state or pressing Enter",
+    () =>
+      lak(["agent", "type", "block:B", "--", "-1"], { script: { locate: [AT], typeText: [undefined] } }).pipe(
+        Effect.map(({ exit, stdout, calls }) => {
+          expect(exit).toBe(0)
+          expect(calls).toEqual([
+            { method: "locate", args: ["block:B"] },
+            { method: "typeText", args: [AT, "-1"] },
+          ])
+          expect(json(stdout)).toEqual({
+            id: "block:B",
+            since: NOW,
+            hints: [
+              "To wait until it finishes its turn or needs input, you can run this in the background:",
+              `lak agent wait block:B --since ${NOW}`,
+            ],
+          })
+        }),
+      ),
+  )
+
   it.effect("new resolves a relative --cwd against the process's cwd", () =>
     lak(["agent", "new", "--harness", "pi", "--model", "m", "--cwd", "sub", "--", "-p"], {
       script: { locate: [AT], launch: [AT] },
@@ -203,7 +225,8 @@ describe("lak agent", () => {
         script: { locate: [AT], read: [BLOCKED] },
         exit: 1,
         hints: [
-          "It is waiting at a prompt (permission), so send is refused until someone answers it in its terminal.",
+          "It is blocked at a prompt (permission), so send is refused. Read the prompt in its terminal and answer it:",
+          "lak agent type block:B -- <text>",
           "To wait until it moves on, you can run:",
           `lak agent wait block:B --since ${EARLIER}`,
         ],
@@ -226,6 +249,13 @@ describe("lak agent", () => {
       { name: "INVALID_ARGUMENT", args: ["wait", "block:B", "--timeout", "2"], script: {}, exit: 2, hints: [] },
       { name: "INVALID_ARGUMENT", args: ["new", "--harness", "pi", "--", "hi"], script: {}, exit: 2, hints: [] },
       { name: "INVALID_ARGUMENT", args: ["send", "block:B"], script: {}, exit: 2, hints: [] },
+      {
+        name: "NOT_FOUND",
+        args: ["type", "block:B", "--", "1"],
+        script: { locate: [{ gone: true } as const] },
+        exit: 1,
+        hints: [],
+      },
       {
         name: "INVALID_ARGUMENT",
         args: ["new", "--harness", "pi", "--model", "m", "--cwd", "", "--", "hi"],

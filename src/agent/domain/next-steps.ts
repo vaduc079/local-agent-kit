@@ -4,7 +4,7 @@ import type { BlockedKind, State, WaitReason } from "./model.js"
 export type NextStep =
   | {
       readonly _tag: "Run"
-      readonly verb: "wait" | "send" | "close" | "inspect"
+      readonly verb: "wait" | "send" | "type" | "close" | "inspect"
       readonly id: string
       /** Only for `wait`. Null or absent drops the flag or property. */
       readonly since?: string | null
@@ -26,6 +26,7 @@ type WaitResult =
 export type Outcome =
   | { readonly _tag: "New"; readonly id: string; readonly since: string }
   | { readonly _tag: "Send"; readonly id: string; readonly since: string }
+  | { readonly _tag: "Type"; readonly id: string; readonly since: string }
   | { readonly _tag: "Close" }
   | { readonly _tag: "Wait"; readonly id: string; readonly result: WaitResult }
   | {
@@ -62,7 +63,7 @@ const HINTS = {
   sendFollowUp: "To send a follow-up, you can run:",
   closeIt: "To close it, you can run:",
   blocked: (kind: BlockedKind | undefined) =>
-    `It is waiting at a prompt${kind === undefined ? "" : ` (${kind})`}, so send is refused until someone answers it in its terminal.`,
+    `It is blocked at a prompt${kind === undefined ? "" : ` (${kind})`}, so send is refused. Read the prompt in its terminal and answer it:`,
   waitMovesOn: "To wait until it moves on, you can run:",
   exited: (exitCode: number | undefined) =>
     `Its CLI quit${exitCode === undefined ? "" : ` with exit code ${exitCode}`}. You can read its output in its terminal.`,
@@ -77,12 +78,16 @@ const HINTS = {
     `The agent may have started in session ${session} as ${label}. You may want to look there before retrying.`,
 }
 
-const run = (verb: "wait" | "send" | "close" | "inspect", id: string, text: string, since?: string | null): NextStep =>
-  since === undefined ? { _tag: "Run", verb, id, text } : { _tag: "Run", verb, id, text, since }
+const run = (
+  verb: "wait" | "send" | "type" | "close" | "inspect",
+  id: string,
+  text: string,
+  since?: string | null,
+): NextStep => (since === undefined ? { _tag: "Run", verb, id, text } : { _tag: "Run", verb, id, text, since })
 const say = (text: string): NextStep => ({ _tag: "Say", text })
 
 const blockedSteps = (id: string, kind: BlockedKind | undefined, stateAt: string | null): ReadonlyArray<NextStep> => [
-  say(HINTS.blocked(kind)),
+  run("type", id, HINTS.blocked(kind)),
   run("wait", id, HINTS.waitMovesOn, stateAt),
 ]
 
@@ -143,6 +148,7 @@ export const nextSteps = (o: Outcome): ReadonlyArray<NextStep> => {
   switch (o._tag) {
     case "New":
     case "Send":
+    case "Type":
       return [run("wait", o.id, HINTS.waitNext, o.since)]
     case "Close":
       return []

@@ -7,7 +7,7 @@ const T = "2026-11-28T01:15:02.120000Z"
 const T2 = "2026-11-28T01:20:00.000000Z"
 
 /** Step kinds and cursors only; wording is covered by the snapshot test. */
-const run = (verb: "wait" | "send" | "close" | "inspect", since?: string | null) =>
+const run = (verb: "wait" | "send" | "type" | "close" | "inspect", since?: string | null) =>
   since === undefined ? { _tag: "Run", verb, id } : { _tag: "Run", verb, id, since }
 const say = { _tag: "Say" } as const
 const shape = (o: Outcome) => nextSteps(o).map(({ text: _text, ...rest }) => rest)
@@ -35,7 +35,7 @@ describe("blocked hint grammar", () => {
     ["auth", "a prompt (auth),"],
   ] as const)("kind %s reads %s", (kind, phrase) => {
     const [said] = render(woke("blocked", { kind }))
-    expect(said).toContain(`waiting at ${phrase} so send is refused`)
+    expect(said).toContain(`blocked at ${phrase} so send is refused`)
   })
 })
 
@@ -47,21 +47,27 @@ describe("outcome table", () => {
   it("wait woke error", () => expect(shape(woke("error"))).toEqual(finished))
   it("wait woke aborted", () => expect(shape(woke("aborted"))).toEqual(finished))
 
-  it("wait woke blocked → wait from the blocked record's state_at (the blocked cursor)", () => {
-    expect(shape(woke("blocked", { kind: "permission" }))).toEqual([say, run("wait", T2)])
+  it("wait woke blocked → type, then wait from the blocked record's state_at (the blocked cursor)", () => {
+    expect(shape(woke("blocked", { kind: "permission" }))).toEqual([run("type"), run("wait", T2)])
   })
   it("wait woke blocked with a null state_at → wait with a null since", () => {
-    expect(shape(woke("blocked", { kind: "question", state_at: null }))).toEqual([say, run("wait", null)])
+    expect(shape(woke("blocked", { kind: "question", state_at: null }))).toEqual([run("type"), run("wait", null)])
   })
   it("inspect of blocked → same, from its state_at", () => {
     expect(shape({ _tag: "Inspect", id, state: "blocked", state_at: T2, kind: "auth", readAt: T })).toEqual([
-      say,
+      run("type"),
       run("wait", T2),
     ])
   })
   it("error BLOCKED → same, from the blocked record's state_at", () => {
-    expect(shape(err({ code: "BLOCKED", id, kind: "permission", state_at: T2 }))).toEqual([say, run("wait", T2)])
-    expect(shape(err({ code: "BLOCKED", id, kind: "permission", state_at: null }))).toEqual([say, run("wait", null)])
+    expect(shape(err({ code: "BLOCKED", id, kind: "permission", state_at: T2 }))).toEqual([
+      run("type"),
+      run("wait", T2),
+    ])
+    expect(shape(err({ code: "BLOCKED", id, kind: "permission", state_at: null }))).toEqual([
+      run("type"),
+      run("wait", null),
+    ])
   })
 
   it("wait woke exited → say with exit code, close", () => {
@@ -167,7 +173,8 @@ describe("outcome table", () => {
         },
         {
           "hints": [
-            "It is waiting at a prompt (permission), so send is refused until someone answers it in its terminal.",
+            "It is blocked at a prompt (permission), so send is refused. Read the prompt in its terminal and answer it:",
+            "<run type id>",
             "To wait until it moves on, you can run:",
             "<run wait id since=T>",
           ],
@@ -175,7 +182,8 @@ describe("outcome table", () => {
         },
         {
           "hints": [
-            "It is waiting at a prompt, so send is refused until someone answers it in its terminal.",
+            "It is blocked at a prompt, so send is refused. Read the prompt in its terminal and answer it:",
+            "<run type id>",
             "To wait until it moves on, you can run:",
             "<run wait id since=T>",
           ],

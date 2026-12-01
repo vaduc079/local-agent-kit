@@ -40,6 +40,8 @@ const examples: ReadonlyArray<readonly [string, Schema.Decoder<unknown>, unknown
   ],
   ["send input", M.SendInput, { id, message: "-x hello" }, [{ id }, { id, message: "" }]],
   ["send output", M.SendOutput, { id, since: T, hints: [] }, [{ id, since: "yesterday", hints: [] }]],
+  ["type input", M.TypeInput, { id, text: "-1" }, [{ id }, { id, text: "" }]],
+  ["type output", M.TypeOutput, { id, since: T, hints: [] }, [{ id, since: "yesterday", hints: [] }]],
   ["inspect input", M.InspectInput, { id }, [{}, { id: "" }]],
   [
     "inspect output",

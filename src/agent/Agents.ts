@@ -11,6 +11,8 @@ import type {
   NewOutput,
   SendInput,
   SendOutput,
+  TypeInput,
+  TypeOutput,
 } from "./domain/model.js"
 import { nextSteps, type NextStep } from "./domain/next-steps.js"
 import { Harnesses } from "./Harness.js"
@@ -25,6 +27,7 @@ export interface AgentsShape {
   /** `callerId` is the caller's own block id (`detectRuntime`); the new window opens in its session. */
   readonly new: (callerId: string, input: NewInput) => Effect.Effect<WithNext<NewOutput>, AgentError>
   readonly send: (input: SendInput) => Effect.Effect<WithNext<SendOutput>, AgentError>
+  readonly type: (input: TypeInput) => Effect.Effect<WithNext<TypeOutput>, AgentError>
   readonly inspect: (input: InspectInput) => Effect.Effect<WithNext<InspectOutput>, AgentError>
   readonly close: (input: CloseInput) => Effect.Effect<WithNext<CloseOutput>, AgentError>
 }
@@ -102,6 +105,15 @@ export const agentsLayer: Layer.Layer<Agents, never, Runtime | Harnesses> = Laye
               ),
             )
           return { id, since, next: nextSteps({ _tag: "Send", id, since }) }
+        }),
+
+      type: ({ id, text }) =>
+        Effect.gen(function* () {
+          const at = yield* runtime.locate(id)
+          if ("gone" in at) return yield* notFound(id)
+          const since = yield* now
+          yield* runtime.typeText(at, text)
+          return { id, since, next: nextSteps({ _tag: "Type", id, since }) }
         }),
 
       inspect: ({ id }) =>

@@ -154,14 +154,14 @@ describe("send", () => {
       ),
     )
 
-    it.effect("blocked → BLOCKED, pointing to a wait from the blocked record's time", () =>
+    it.effect("blocked → BLOCKED, pointing to type, then a wait from the blocked record's time", () =>
       withAgents({ locate: [AT], read: [BLOCKED] }, (agents) =>
         Effect.flip(agents.send({ id: "block:B", message: "hi" })),
       ).pipe(
         Effect.map(({ result, methods }) => {
           expect(result.code).toBe("BLOCKED")
           expect(result.next).toMatchObject([
-            { _tag: "Say" },
+            { _tag: "Run", verb: "type", id: "block:B" },
             { _tag: "Run", verb: "wait", id: "block:B", since: EARLIER },
           ])
           expect(methods).not.toContain("typeText")
@@ -260,12 +260,12 @@ describe("inspect", () => {
     ),
   )
 
-  it.effect("blocked: kind, and a wait from the blocked record's time", () =>
+  it.effect("blocked: kind, type, and a wait from the blocked record's time", () =>
     withAgents({ locate: [AT], read: [BLOCKED] }, (agents) => agents.inspect({ id: "block:B" })).pipe(
       Effect.map(({ result }) => {
         expect(result).toMatchObject({ state: "blocked", kind: "permission", state_at: EARLIER })
         expect(result.next).toMatchObject([
-          { _tag: "Say" },
+          { _tag: "Run", verb: "type", id: "block:B" },
           { _tag: "Run", verb: "wait", id: "block:B", since: EARLIER },
         ])
       }),

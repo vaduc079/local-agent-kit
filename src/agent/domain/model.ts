@@ -47,6 +47,17 @@ export type SendInput = typeof SendInput.Type
 export const SendOutput = Schema.Struct({ id: AgentId, since: CanonicalTimestamp, hints: Hints })
 export type SendOutput = typeof SendOutput.Type
 
+export const TypeInput = Schema.Struct({
+  id: AgentId,
+  text: NonEmpty.annotate({
+    description:
+      "Typed as is; Enter is not pressed. A carriage return (\\r) presses Enter, except in text with a newline: that text is pasted, so type the \\r on its own.",
+  }),
+})
+export type TypeInput = typeof TypeInput.Type
+export const TypeOutput = Schema.Struct({ id: AgentId, since: CanonicalTimestamp, hints: Hints })
+export type TypeOutput = typeof TypeOutput.Type
+
 export const InspectInput = Schema.Struct({ id: AgentId })
 export type InspectInput = typeof InspectInput.Type
 export const InspectOutput = Schema.Struct({
