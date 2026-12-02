@@ -1,4 +1,5 @@
-import { Data, Schema } from "effect"
+import { Data } from "effect"
+import { errorPayload } from "../../shared/error-payload.js"
 import { nextSteps, type ErrorOutcome, type NextStep } from "./next-steps.js"
 
 export const ERROR_CODES = [
@@ -13,7 +14,6 @@ export const ERROR_CODES = [
 ] as const
 
 export type ErrorCode = (typeof ERROR_CODES)[number]
-export const ErrorCode = Schema.Literals(ERROR_CODES)
 
 const CLI_EXIT: { readonly [C in ErrorCode]: number } = {
   INVALID_ARGUMENT: 2,
@@ -26,12 +26,7 @@ const CLI_EXIT: { readonly [C in ErrorCode]: number } = {
   RUNTIME_ERROR: 1,
 }
 
-/** Error payload: `{code, message, hints}`. `hints` is `[]` when there is none. */
-export const ErrorPayload = Schema.Struct({
-  code: ErrorCode,
-  message: Schema.String,
-  hints: Schema.Array(Schema.String),
-})
+export const ErrorPayload = errorPayload(ERROR_CODES)
 export type ErrorPayload = typeof ErrorPayload.Type
 
 export class AgentError extends Data.TaggedError("AgentError")<{

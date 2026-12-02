@@ -3,11 +3,12 @@ import { describe, expect, it } from "@effect/vitest"
 import { Console, type Duration, Effect, Fiber, Layer, Result, Sink, Stdio, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { agentsLayer } from "../../../src/agent/Agents.js"
-import { runCli, type DetectedServices } from "../../../src/agent/cli.js"
+import type { DetectedServices } from "../../../src/agent/cli.js"
 import { agentError } from "../../../src/agent/domain/errors.js"
 import type { RexSnapshot, RuntimeInfo } from "../../../src/agent/domain/model.js"
 import { Harnesses } from "../../../src/agent/Harness.js"
 import { rootCommand } from "../../../src/app/root-command.js"
+import { runCli } from "../../../src/shared/cli.js"
 import { makeFakeRuntime, type RuntimeScript } from "../../support/fake-runtime.js"
 
 const AT: RuntimeInfo = { name: "rex", session: "session:S", window: "window:W", block: "block:B" }

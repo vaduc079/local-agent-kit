@@ -1,5 +1,6 @@
-import { Context, Effect, Layer, type Result, Schema } from "effect"
-import { McpSchema, McpServer } from "effect/ai"
+import { Effect, Layer, type Result, Schema } from "effect"
+import { McpServer } from "effect/ai"
+import { tool as mcpTool } from "../shared/mcp.js"
 import type { AgentsShape, WithNext } from "./Agents.js"
 import { agentError, type AgentError, ErrorPayload } from "./domain/errors.js"
 import {
@@ -39,16 +40,6 @@ const command = (step: Extract<NextStep, { _tag: "Run" }>): string => {
 const renderHint = (step: NextStep): ReadonlyArray<string> =>
   step._tag === "Say" ? [step.text] : [step.text, command(step)]
 
-const callResult = (isError: boolean, payload: object) =>
-  new McpSchema.CallToolResult({
-    isError,
-    structuredContent: payload,
-    content: [{ type: "text", text: JSON.stringify(payload) }],
-  })
-
-// MCP needs a `type: "object"` root; the union of output and error payload is a bare `anyOf` without it.
-const jsonSchema = (schema: Schema.Top) => ({ ...Schema.toJsonSchemaDocument(schema).schema, type: "object" as const })
-
 const tool =
   <I, O extends { readonly hints: unknown }>(
     name: string,
@@ -57,29 +48,28 @@ const tool =
     output: Schema.Schema<O>,
     run: (caller: Caller, input: I) => Effect.Effect<WithNext<O>, AgentError>,
   ) =>
-  (caller: Result.Result<Caller, AgentError>) => ({
-    tool: new McpSchema.Tool({
+  (caller: Result.Result<Caller, AgentError>) =>
+    mcpTool({
       name,
       description,
-      inputSchema: jsonSchema(input),
-      outputSchema: jsonSchema(Schema.Union([output, ErrorPayload])),
-    }),
-    annotations: Context.empty(),
-    // Detection comes before decoding, so outside a runtime bad input also gets RUNTIME_NOT_DETECTED.
-    handle: (args: unknown) =>
-      Effect.fromResult(caller).pipe(
-        Effect.flatMap((c) =>
-          Schema.decodeUnknownEffect(input)(args).pipe(
-            Effect.mapError((e) => agentError({ code: "INVALID_ARGUMENT" }, e.message)),
-            Effect.flatMap((decoded) => run(c, decoded)),
+      input,
+      output,
+      error: ErrorPayload,
+      // Detection comes before decoding, so outside a runtime bad input also gets RUNTIME_NOT_DETECTED.
+      handle: (args) =>
+        Effect.fromResult(caller).pipe(
+          Effect.flatMap((c) =>
+            Schema.decodeUnknownEffect(input)(args).pipe(
+              Effect.mapError((e) => agentError({ code: "INVALID_ARGUMENT" }, e.message)),
+              Effect.flatMap((decoded) => run(c, decoded)),
+            ),
           ),
+          Effect.mapBoth({
+            onFailure: (e) => e.payload(renderHint),
+            onSuccess: ({ next, ...out }) => ({ ...out, hints: next.flatMap(renderHint) }),
+          }),
         ),
-        Effect.match({
-          onFailure: (e) => callResult(true, e.payload(renderHint)),
-          onSuccess: ({ next, ...out }) => callResult(false, { ...out, hints: next.flatMap(renderHint) }),
-        }),
-      ),
-  })
+    })
 
 const TOOLS = [
   tool(

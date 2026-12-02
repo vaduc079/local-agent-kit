@@ -1,7 +1,8 @@
 import { resolve } from "node:path"
-import { Data, Effect, type Layer, Option, Result, Schema, Stdio, Stream } from "effect"
-import { Argument, CliConfig, CliError, CliOutput, Command, Flag, GlobalFlag } from "effect/cli"
+import { Effect, type Layer, Option, Result, Schema, Stdio, Stream } from "effect"
+import { Argument, Command, Flag } from "effect/cli"
 import type { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
+import { CliFailure, TimedOut, writeLine } from "../shared/cli.js"
 import { Agents } from "./Agents.js"
 import { type AgentError, agentError } from "./domain/errors.js"
 import { CloseInput, InspectInput, NewInput, SendInput, TypeInput, WaitInput } from "./domain/model.js"
@@ -24,14 +25,6 @@ const renderCliStep = (step: NextStep): ReadonlyArray<string> => {
         : `lak agent ${step.verb} ${step.id}`
   return [step.text, command]
 }
-
-class TimedOut extends Data.TaggedError("TimedOut") {}
-
-const writeLine = (sink: "stdout" | "stderr", value: unknown) =>
-  Effect.gen(function* () {
-    const stdio = yield* Stdio.Stdio
-    yield* Stream.run(Stream.make(`${JSON.stringify(value)}\n`), stdio[sink]())
-  }).pipe(Effect.orDie)
 
 const printOutput = ({ next, ...out }: { readonly next: ReadonlyArray<NextStep> }) =>
   writeLine("stdout", { ...out, hints: next.flatMap(renderCliStep) })
@@ -57,7 +50,7 @@ export const agentCommand = (detected: DetectedServices) => {
     Result.match(detected, {
       onFailure: (e) => Effect.fail(e),
       onSuccess: ({ callerId, layer }) => Effect.provide(use(callerId), layer),
-    })
+    }).pipe(Effect.mapError((e) => new CliFailure({ exit: e.exit, payload: e.payload(renderCliStep) })))
 
   const newCommand = Command.make(
     "new",
@@ -181,34 +174,3 @@ export const agentCommand = (detected: DetectedServices) => {
     Command.withSubcommands([newCommand, sendCommand, typeCommand, waitCommand, inspectCommand, closeCommand]),
   )
 }
-
-/**
- * Help (asked for, or a bare command with no subcommand) and `--version` only; every other CLI error
- * becomes one JSON line on stderr. With `renderErrors` on, Effect sends a parse error as
- * `InvalidInvocation`, which this drops, so `Help` is only ever a real help request. A bare command
- * still fails, with a `ShowHelp` that has no errors, after its help is printed.
- */
-const presenter = CliOutput.layerPresenter({
-  present: (event) =>
-    event._tag === "Help" || event._tag === "Version" ? CliOutput.defaultPresenter.present(event) : Effect.void,
-})
-
-const reportError = (error: AgentError) => Effect.as(writeLine("stderr", error.payload(renderCliStep)), error.exit)
-
-const cliConfig = CliConfig.layer({ builtIns: [GlobalFlag.Help, GlobalFlag.Version] })
-
-export const runCli = <Name extends string, Input, R, ContextInput>(
-  command: Command.Command<Name, Input, ContextInput, AgentError | TimedOut, R>,
-  args: ReadonlyArray<string>,
-) =>
-  Command.runWith(command, { version: "0.0.0" })(args).pipe(
-    Effect.as(0),
-    Effect.catch((e) => {
-      if (e instanceof TimedOut) return Effect.succeed(3)
-      if (!CliError.isCliError(e)) return reportError(e)
-      const errors = e._tag === "ShowHelp" ? e.errors : [e]
-      if (errors.length === 0) return Effect.succeed(0)
-      return reportError(agentError({ code: "INVALID_ARGUMENT" }, errors.map((x) => x.message).join("; ")))
-    }),
-    Effect.provide([presenter, cliConfig]),
-  )

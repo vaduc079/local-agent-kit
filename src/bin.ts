@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
 import { Effect, Result } from "effect"
-import { runCli } from "./agent/cli.js"
 import { appLayer, detectRuntime } from "./app/layers.js"
 import { rootCommand } from "./app/root-command.js"
+import { runCli } from "./shared/cli.js"
 
 const detected = Result.map(detectRuntime(process.env), (d) => ({ callerId: d.callerId, layer: appLayer(d) }))
 
