@@ -10,6 +10,8 @@ export interface FakeResponse {
   /** Print, then stay open until killed. */
   readonly hang?: boolean
   readonly signal?: NodeJS.Signals
+  /** Replaces `"$WINDOW"` in `stdout` with the first N `nodes`, N being what `match` captures from the argv. */
+  readonly window?: { readonly match: string; readonly nodes: ReadonlyArray<unknown> }
 }
 
 export interface FakeRex {
@@ -18,13 +20,13 @@ export interface FakeRex {
 }
 
 /**
- * Puts `test/support/fake-rex.mjs` first on `PATH` as `rex`; call N gets `responses[N]`. Undo with
- * `vi.unstubAllEnvs()` (the tests call it in `afterEach`).
+ * Puts `test/support/fake-rex.mjs` first on `PATH` as `name`; call N gets `responses[N]`.
+ * Undo with `vi.unstubAllEnvs()`.
  */
-export const installFakeRex = (responses: ReadonlyArray<FakeResponse>): FakeRex => {
+export const installFakeRex = (responses: ReadonlyArray<FakeResponse>, name = "rex"): FakeRex => {
   const dir = mkdtempSync(join(tmpdir(), "fake-rex-"))
   const source = readFileSync(join(import.meta.dirname, "fake-rex.mjs"), "utf8")
-  writeFileSync(join(dir, "rex"), source.replace(/^#!.*/u, `#!${process.execPath}`), { mode: 0o755 })
+  writeFileSync(join(dir, name), source.replace(/^#!.*/u, `#!${process.execPath}`), { mode: 0o755 })
   vi.stubEnv("PATH", `${dir}:/usr/bin:/bin`)
   vi.stubEnv("FAKE_REX_DIR", dir)
   vi.stubEnv("FAKE_REX_RESPONSES", JSON.stringify(responses))

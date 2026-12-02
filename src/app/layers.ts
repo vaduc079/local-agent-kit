@@ -1,16 +1,16 @@
-import { Effect, Layer, Result } from "effect"
+import { Layer, Result } from "effect"
 import type { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import { type Agents, agentsLayer } from "../agent/Agents.js"
 import { agentError, type AgentError } from "../agent/domain/errors.js"
 import { harnessesLayer } from "../agent/Harness.js"
 import type { Runtime } from "../agent/Runtime.js"
+import { glabClientLayer } from "../integrations/gitlab/GlabClient.js"
+import { glabForgeLayer } from "../integrations/gitlab/mr-forge.js"
 import { claudeHarness } from "../integrations/claude/agent-harness.js"
 import { codexHarness } from "../integrations/codex/agent-harness.js"
 import { piHarness } from "../integrations/pi/agent-harness.js"
 import { rexRuntimeLayer } from "../integrations/rex/agent-runtime.js"
 import { rexClientLayer } from "../integrations/rex/RexClient.js"
-import { MrError } from "../merge-request/domain/errors.js"
-import { Forge } from "../merge-request/Forge.js"
 import { type MergeRequests, mergeRequestsLayer } from "../merge-request/MergeRequests.js"
 
 export interface DetectedRuntime {
@@ -35,9 +35,7 @@ export const appLayer = (detected: DetectedRuntime): Layer.Layer<Agents | Runtim
     Layer.merge(detected.layer, harnessesLayer({ claude: claudeHarness, codex: codexHarness, pi: piHarness })),
   )
 
-// Placeholder until the GitLab adapter lands.
-const forgeLayer = Layer.succeed(Forge, {
-  read: () => Effect.fail(new MrError({ code: "FORGE_UNAVAILABLE", message: "No forge adapter is built yet." })),
-})
-
-export const mrLayer: Layer.Layer<MergeRequests> = Layer.provide(mergeRequestsLayer, forgeLayer)
+export const mrLayer: Layer.Layer<MergeRequests, never, ChildProcessSpawner> = Layer.provide(
+  mergeRequestsLayer,
+  Layer.provide(glabForgeLayer, glabClientLayer),
+)

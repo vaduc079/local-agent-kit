@@ -90,7 +90,8 @@ export const MrSnapshot = Schema.Struct({
   unresolved_threads: Schema.Array(Thread),
   /**
    * User notes, oldest first. With `notesAfter` (the cursor's `notes_through.at`), every note created or edited
-   * after it, however many pages that takes; without it, the newest page only.
+   * after it, up to the forge's page cap: past the cap the read fails `FORGE_ERROR` rather than return a partial
+   * list. Without it, the newest page only.
    */
   notes: Schema.Array(Note),
 })
