@@ -384,8 +384,8 @@ describe("GitLab forge", () => {
         expect.arrayContaining(["project=group/sub/project", "iid=7", "id=gid://gitlab/Ci::Pipeline/602"]),
       )
       const query = optionValues(argv[1]!, "-f").find((v) => v?.startsWith("query="))
-      expect(query).toMatch(/pipelines\s*\([^)]*\bids\s*:\s*\[\s*\$id\s*\][^)]*\)/u)
-      expect(query).toMatch(/\$id\s*:\s*ID!/u)
+      expect(query).toMatch(/pipelines\s*\([^)]*\bids\s*:\s*\[\s*\$\s*id\s*\][^)]*\)/u)
+      expect(query).toMatch(/\$\s*id\s*:\s*ID\s*!/u)
       expect(snapshot.pipeline).toEqual({
         id: 602,
         status: "failed",

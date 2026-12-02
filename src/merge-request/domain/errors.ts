@@ -1,9 +1,11 @@
 import { Data } from "effect"
-import type { ErrorPayload } from "../../shared/error-payload.js"
+import { errorPayload, type ErrorPayload } from "../../shared/error-payload.js"
 
 const MR_ERROR_CODES = ["INVALID_ARGUMENT", "NOT_FOUND", "FORGE_UNAVAILABLE", "FORGE_ERROR"] as const
 
 type MrErrorCode = (typeof MR_ERROR_CODES)[number]
+
+export const MrErrorPayload = errorPayload(MR_ERROR_CODES)
 
 const CLI_EXIT: { readonly [C in MrErrorCode]: number } = {
   INVALID_ARGUMENT: 2,

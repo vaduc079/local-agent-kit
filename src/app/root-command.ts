@@ -18,8 +18,8 @@ export const rootCommand = (
       agentCommand(detected),
       mrCommand(mr),
       // Server startup fails only on invalid static server config, so it is a bug, not a CLI error.
-      Command.make("mcp", {}, () => serveMcp(env).pipe(Effect.orDie)).pipe(
-        Command.withDescription("Serve the agent tools over MCP on stdio."),
+      Command.make("mcp", {}, () => serveMcp(env, mr).pipe(Effect.orDie)).pipe(
+        Command.withDescription("Serve tools over MCP on stdio."),
       ),
     ]),
   )

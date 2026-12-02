@@ -8,7 +8,7 @@ const CLIENT = /^(client|[A-Z][A-Za-z0-9]*Client)\.ts$/
 const ALLOWED: Readonly<Record<string, ReadonlyArray<string>>> = {
   "agent/domain": ["agent/domain", "shared"],
   agent: ["agent", "agent/domain", "shared"],
-  mcp: ["mcp", "agent", "agent/domain", "app", "shared"],
+  mcp: ["mcp", "agent", "agent/domain", "app", "merge-request", "shared"],
   "integration adapter": [
     "own integration",
     "agent",
