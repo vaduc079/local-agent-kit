@@ -11,9 +11,21 @@ const ALLOWED: Readonly<Record<string, ReadonlyArray<string>>> = {
   mcp: ["mcp", "agent", "agent/domain", "app", "shared"],
   "integration adapter": ["own integration", "agent", "agent/domain", "shared"],
   "integration client": ["own integration", "shared"],
+  "merge-request/domain": ["merge-request/domain", "shared"],
+  "merge-request": ["merge-request", "merge-request/domain", "shared"],
   shared: ["shared"],
-  app: ["app", "mcp", "agent", "agent/domain", "shared"],
-  "app/layers.ts": ["app", "mcp", "agent", "agent/domain", "own integration", "other integration", "shared"],
+  app: ["app", "mcp", "agent", "agent/domain", "merge-request", "shared"],
+  "app/layers.ts": [
+    "app",
+    "mcp",
+    "agent",
+    "agent/domain",
+    "merge-request",
+    "merge-request/domain",
+    "own integration",
+    "other integration",
+    "shared",
+  ],
 }
 
 interface Place {
@@ -26,7 +38,7 @@ const placeOf = (file: string): Place => {
   const [top = "", sub = "", name = ""] = path.split("/")
   if (path.startsWith("..")) return { layer: "outside src" }
   if (top === "bin.ts") return { layer: "app" }
-  if (top === "agent") return { layer: sub === "domain" ? "agent/domain" : "agent" }
+  if (top === "agent" || top === "merge-request") return { layer: sub === "domain" ? `${top}/domain` : top }
   if (top === "integrations") {
     return { layer: CLIENT.test(name) ? "integration client" : "integration adapter", tool: sub }
   }
