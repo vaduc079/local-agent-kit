@@ -9,6 +9,11 @@ export type NextStep =
     }
   | { readonly _tag: "Say"; readonly text: string }
 
+/** An output with `next` in place of `hints`; each entry point renders `next` its own way. Distributes over unions. */
+export type WithNext<A extends { readonly hints: unknown }> = A extends unknown
+  ? Omit<A, "hints"> & { readonly next: ReadonlyArray<NextStep> }
+  : never
+
 /** `ended`: the merge request is merged or closed, so nothing more is worth waiting for. */
 type Outcome =
   | { readonly _tag: "Inspect"; readonly url: string; readonly since: string; readonly ended: boolean }

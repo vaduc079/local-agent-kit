@@ -2,14 +2,14 @@ import { Context, Effect, Layer, Schema } from "effect"
 import type { MrError } from "./domain/errors.js"
 import { baselineOf, snippet } from "./domain/changes.js"
 import { decide } from "./domain/merge-verdict.js"
-import { Cursor, type InspectInput, type InspectOutput } from "./domain/model.js"
-import { nextSteps, type NextStep } from "./domain/next-steps.js"
+import { Cursor, type InspectInput, type InspectOutput, type WatchInput, type WatchOutput } from "./domain/model.js"
+import { nextSteps, type WithNext } from "./domain/next-steps.js"
 import { Forge } from "./Forge.js"
-
-type WithNext<A extends { readonly hints: unknown }> = Omit<A, "hints"> & { readonly next: ReadonlyArray<NextStep> }
+import { watch } from "./watch.js"
 
 export interface MergeRequestsShape {
   readonly inspect: (input: InspectInput) => Effect.Effect<WithNext<InspectOutput>, MrError>
+  readonly watch: (input: WatchInput) => Effect.Effect<WithNext<WatchOutput>, MrError>
 }
 
 export class MergeRequests extends Context.Service<MergeRequests, MergeRequestsShape>()(
@@ -50,6 +50,7 @@ export const mergeRequestsLayer: Layer.Layer<MergeRequests, never, Forge> = Laye
             }),
           }
         }),
+      watch: (input) => watch(input).pipe(Effect.provideService(Forge, forge)),
     })
   }),
 )

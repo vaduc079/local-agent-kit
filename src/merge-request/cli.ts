@@ -1,7 +1,7 @@
 import { Effect, type Layer, Option, Schema } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import type { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
-import { CliFailure, writeLine } from "../shared/cli.js"
+import { CliFailure, TimedOut, writeLine } from "../shared/cli.js"
 import { MrError } from "./domain/errors.js"
 import { InspectInput, WatchInput } from "./domain/model.js"
 import type { NextStep } from "./domain/next-steps.js"
@@ -57,18 +57,22 @@ export const mrCommand = (services: Layer.Layer<MergeRequests, never, ChildProce
       ),
     },
     ({ url, since, timeout, interval }) =>
-      run(
-        Effect.gen(function* () {
-          yield* decode(WatchInput, {
-            url,
-            ...(Option.isSome(since) ? { since: since.value } : {}),
-            ...(Option.isSome(timeout) ? { timeout: timeout.value } : {}),
-            ...(Option.isSome(interval) ? { interval: interval.value } : {}),
-          })
-          // Placeholder until the poll loop in watch.ts lands.
-          return yield* Effect.die("lak mr watch: the poll loop is not built yet")
-        }),
-      ),
+      Effect.gen(function* () {
+        const out = yield* run(
+          Effect.gen(function* () {
+            const input = yield* decode(WatchInput, {
+              url,
+              ...(Option.isSome(since) ? { since: since.value } : {}),
+              ...(Option.isSome(timeout) ? { timeout: timeout.value } : {}),
+              ...(Option.isSome(interval) ? { interval: interval.value } : {}),
+            })
+            return yield* (yield* MergeRequests).watch(input)
+          }),
+        )
+        // `timed_out` is a result the caller needs, so it goes to stdout like a wake; only the exit differs.
+        yield* printOutput(out)
+        if (out.status === "timed_out") return yield* new TimedOut()
+      }),
   ).pipe(
     Command.withDescription("Wait until a merge request changes, then print the changes. Exits 0 woke, 3 timed out."),
   )
