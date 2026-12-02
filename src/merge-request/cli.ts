@@ -7,8 +7,11 @@ import { InspectInput, WatchInput } from "./domain/model.js"
 import type { NextStep } from "./domain/next-steps.js"
 import { MergeRequests } from "./MergeRequests.js"
 
-const renderCliStep = (step: NextStep): ReadonlyArray<string> =>
-  step._tag === "Say" ? [step.text] : [step.text, `lak mr ${step.verb} ${step.url} --since ${step.since}`]
+const renderCliStep = (step: NextStep): ReadonlyArray<string> => {
+  if (step._tag === "Say") return [step.text]
+  if (step.verb === "inspect") return [step.text, `lak mr inspect ${step.url}`]
+  return [step.text, `lak mr watch ${step.url} --since ${step.since}`]
+}
 
 const printOutput = ({ next, ...out }: { readonly next: ReadonlyArray<NextStep> }) =>
   writeLine("stdout", { ...out, hints: next.flatMap(renderCliStep) })

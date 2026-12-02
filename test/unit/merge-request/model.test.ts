@@ -92,3 +92,20 @@ describe("WatchInput", () => {
     }),
   )
 })
+
+describe("Cursor", () => {
+  it.effect("round-trips a full baseline through its v1 wire form", () =>
+    Effect.gen(function* () {
+      const baseline = {
+        head: "a1b2c3d4e5f6",
+        pipeline: { id: 4242, status: "failed" as const },
+        conflicts: true,
+        mergeable: false,
+        notes_through: { at: "2026-12-03T04:00:00Z", ids: ["1", "2"] },
+      }
+      const wire = yield* Schema.encodeEffect(Cursor)(baseline)
+      expect(wire).toMatch(/^v1\.[\w-]+$/u)
+      expect(yield* Schema.decodeUnknownEffect(Cursor)(wire)).toEqual(baseline)
+    }),
+  )
+})

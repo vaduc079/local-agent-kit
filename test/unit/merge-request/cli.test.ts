@@ -4,7 +4,7 @@ import { Console, Effect, Layer, Result, Schema, Sink, Stdio } from "effect"
 import { agentError } from "../../../src/agent/domain/errors.js"
 import { rootCommand } from "../../../src/app/root-command.js"
 import { MrError } from "../../../src/merge-request/domain/errors.js"
-import { Cursor, type MrSnapshot } from "../../../src/merge-request/domain/model.js"
+import { Cursor, type MrSnapshot, WatchInput } from "../../../src/merge-request/domain/model.js"
 import { runCli } from "../../../src/shared/cli.js"
 import { makeFakeForge } from "../../support/fake-forge.js"
 
@@ -30,8 +30,22 @@ const SNAPSHOT: MrSnapshot = {
     { author: "someone", path: "src/a.ts", body: "Why not reuse the helper?", url: `${URL}#note_123` },
     { author: "me", path: null, body: "x".repeat(500), url: `${URL}#note_124` },
   ],
-  notes: [],
+  notes: [
+    {
+      id: "125",
+      author: "someone",
+      path: "src/a.ts",
+      body: "Why not reuse the helper?",
+      url: `${URL}#note_125`,
+      created_at: "2026-12-03T04:00:00Z",
+      edited_at: null,
+      resolved_at: null,
+      thread: "unresolved",
+    },
+  ],
 }
+
+const b64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url")
 
 const NO_RUNTIME = Result.fail(agentError({ code: "RUNTIME_NOT_DETECTED" }, "no runtime"))
 
@@ -67,7 +81,7 @@ describe("lak mr", () => {
         state: "opened",
         draft: false,
         head: "a1b2c3d4e5f6",
-        merge: { verdict: expect.any(String), reason: expect.any(String) },
+        merge: { verdict: "PIPELINE_FAILED", reason: "pipeline 4242 failed" },
         pipeline: SNAPSHOT.pipeline,
         approvals: SNAPSHOT.approvals,
         unresolved_threads: [
@@ -87,7 +101,26 @@ describe("lak mr", () => {
         ],
       })
       expect(out.unresolved_threads[1].snippet.length).toBeLessThan(500)
-      expect((yield* Schema.decodeUnknownEffect(Cursor)(out.since)).head).toBe("a1b2c3d4e5f6")
+      expect(yield* Schema.decodeUnknownEffect(Cursor)(out.since)).toEqual({
+        head: "a1b2c3d4e5f6",
+        pipeline: { id: 4242, status: "failed" },
+        conflicts: false,
+        mergeable: false,
+        notes_through: { at: "2026-12-03T04:00:00Z", ids: ["125"] },
+      })
+      // The watch command decodes its flags with this schema before polling.
+      const watch = yield* Schema.decodeUnknownEffect(WatchInput)({ url: URL, since: out.since })
+      expect(watch.since?.head).toBe("a1b2c3d4e5f6")
+    }),
+  )
+
+  it.effect("inspect of a merged merge request gives no hint to wait", () =>
+    Effect.gen(function* () {
+      const { exit, stdout } = yield* lak(["mr", "inspect", URL], [{ ...SNAPSHOT, state: "merged" }])
+      const out = JSON.parse(stdout)
+      expect(exit).toBe(0)
+      expect(out.merge.verdict).toBe("MERGED_OR_CLOSED")
+      expect(out.hints).toEqual(["It is merged or closed, so nothing more will change."])
     }),
   )
 
@@ -111,6 +144,17 @@ describe("lak mr", () => {
     { name: "a bad URL to watch", args: ["mr", "watch", "group/project!42"] },
     { name: "an interval under 10s", args: ["mr", "watch", URL, "--interval", "5s"] },
     { name: "a malformed cursor", args: ["mr", "watch", URL, "--since", "v1.not-a-cursor"] },
+    { name: "a cursor of the wrong shape", args: ["mr", "watch", URL, "--since", `v1.${b64({ head: 1 })}`] },
+    {
+      name: "a cursor with a bad note time",
+      args: [
+        "mr",
+        "watch",
+        URL,
+        "--since",
+        `v1.${b64({ head: "a", pipeline: null, conflicts: false, mergeable: false, notes_through: { at: "yesterday", ids: [] } })}`,
+      ],
+    },
   ])("$name is INVALID_ARGUMENT, exit 2, without reading the forge", ({ args }) =>
     lak(args).pipe(
       Effect.map(({ exit, stdout, stderr, calls }) => {

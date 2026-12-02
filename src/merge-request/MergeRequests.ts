@@ -1,6 +1,8 @@
 import { Context, Effect, Layer, Schema } from "effect"
 import type { MrError } from "./domain/errors.js"
-import { type Baseline, Cursor, type InspectInput, type InspectOutput, type MergeVerdict } from "./domain/model.js"
+import { baselineOf, snippet } from "./domain/changes.js"
+import { decide } from "./domain/merge-verdict.js"
+import { Cursor, type InspectInput, type InspectOutput } from "./domain/model.js"
 import { nextSteps, type NextStep } from "./domain/next-steps.js"
 import { Forge } from "./Forge.js"
 
@@ -14,8 +16,6 @@ export class MergeRequests extends Context.Service<MergeRequests, MergeRequestsS
   "lak/merge-request/MergeRequests",
 ) {}
 
-const SNIPPET_CHARS = 120
-
 export const mergeRequestsLayer: Layer.Layer<MergeRequests, never, Forge> = Layer.effect(
   MergeRequests,
   Effect.gen(function* () {
@@ -25,33 +25,29 @@ export const mergeRequestsLayer: Layer.Layer<MergeRequests, never, Forge> = Laye
       inspect: ({ url }) =>
         Effect.gen(function* () {
           const mr = yield* forge.read(url)
-          // Placeholders until the merge verdict and change detection land.
-          const merge: MergeVerdict = { verdict: "WAITING", reason: "merge verdict not computed yet" }
-          const baseline: Baseline = {
-            head: mr.head,
-            pipeline: null,
-            conflicts: false,
-            mergeable: false,
-            notes_through: null,
-          }
-          const since = yield* Schema.encodeEffect(Cursor)(baseline).pipe(Effect.orDie)
+          const since = yield* Schema.encodeEffect(Cursor)(baselineOf(mr)).pipe(Effect.orDie)
           return {
             url: url.url,
             state: mr.state,
             draft: mr.draft,
             head: mr.head,
-            merge,
+            merge: decide(mr),
             pipeline: mr.pipeline,
             approvals: mr.approvals,
             unresolved_threads: mr.unresolved_threads.map((t) => ({
               author: t.author,
               by_you: t.author === mr.username,
               path: t.path,
-              snippet: t.body.slice(0, SNIPPET_CHARS),
+              snippet: snippet(t.body),
               url: t.url,
             })),
             since,
-            next: nextSteps({ _tag: "Inspect", url: url.url, since }),
+            next: nextSteps({
+              _tag: "Inspect",
+              url: url.url,
+              since,
+              ended: mr.state === "merged" || mr.state === "closed",
+            }),
           }
         }),
     })

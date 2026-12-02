@@ -1,4 +1,5 @@
 import { Duration, Effect, Schema, SchemaTransformation } from "effect"
+import { Timestamp } from "../../shared/time.js"
 
 const NonEmpty = Schema.String.check(Schema.isNonEmpty())
 const Hints = Schema.Array(Schema.String)
@@ -67,10 +68,10 @@ const Note = Schema.Struct({
   path: Schema.NullOr(Schema.String),
   body: Schema.String,
   url: Schema.String,
-  created_at: Schema.String,
+  created_at: Timestamp,
   /** Resolving a thread also sets this, to `resolved_at`. */
-  edited_at: Schema.NullOr(Schema.String),
-  resolved_at: Schema.NullOr(Schema.String),
+  edited_at: Schema.NullOr(Timestamp),
+  resolved_at: Schema.NullOr(Timestamp),
   thread: Schema.NullOr(Schema.Literals(["unresolved", "resolved"])),
 })
 
@@ -109,7 +110,8 @@ const MergeVerdict = Schema.Struct({
 })
 export type MergeVerdict = typeof MergeVerdict.Type
 
-const FinalStatus = Schema.Literals(["success", "failed", "canceled", "manual"])
+export const FinalStatus = Schema.Literals(["success", "failed", "canceled", "manual"])
+export type FinalStatus = typeof FinalStatus.Type
 
 const Baseline = Schema.Struct({
   head: Schema.String,
@@ -118,7 +120,7 @@ const Baseline = Schema.Struct({
   conflicts: Schema.Boolean,
   mergeable: Schema.Boolean,
   /** The newest note time seen, and the ids of the notes at that time. */
-  notes_through: Schema.NullOr(Schema.Struct({ at: Schema.String, ids: Schema.Array(Schema.String) })),
+  notes_through: Schema.NullOr(Schema.Struct({ at: Timestamp, ids: Schema.Array(Schema.String) })),
 })
 export type Baseline = typeof Baseline.Type
 
@@ -157,6 +159,7 @@ const Change = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("mergeable") }),
   Schema.Struct({ kind: Schema.Literal("ended"), state: Schema.Literals(["merged", "closed"]) }),
 ])
+export type Change = typeof Change.Type
 
 export const InspectInput = Schema.Struct({ url: MrRef })
 export type InspectInput = typeof InspectInput.Type
