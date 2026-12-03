@@ -21,6 +21,7 @@ const toPipeline = (p: GlabPipeline): NonNullable<MrSnapshot["pipeline"]> => {
     id: Number(gidNumber(p.id)),
     status: p.status.toLowerCase(),
     url,
+    finished_at: p.finishedAt,
     failed_jobs: p.jobs.nodes
       .filter((j) => j.status === "FAILED" && !j.allowFailure)
       // Bridge jobs have no page of their own.

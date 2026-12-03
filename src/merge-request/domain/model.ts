@@ -41,6 +41,8 @@ const Pipeline = Schema.Struct({
   id: Schema.Int,
   status: Schema.String,
   url: Schema.String,
+  /** Forge-reported finish time, when available. */
+  finished_at: Schema.NullOr(Timestamp),
   /** Failed jobs, without `allow_failure` ones. */
   failed_jobs: Schema.Array(Job),
   downstream: Schema.Array(Downstream),
@@ -116,8 +118,14 @@ export type FinalStatus = typeof FinalStatus.Type
 
 const Baseline = Schema.Struct({
   head: Schema.String,
-  /** The head's pipeline and the last final status reported for it, if any. */
-  pipeline: Schema.NullOr(Schema.Struct({ id: Schema.Int, status: Schema.NullOr(FinalStatus) })),
+  pipeline: Schema.NullOr(
+    Schema.Struct({
+      id: Schema.Int,
+      // Null only in cursors from before a running pipeline stopped clearing the reported status.
+      status: Schema.NullOr(FinalStatus),
+      finished_at: Schema.NullOr(Timestamp).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+    }),
+  ),
   conflicts: Schema.Boolean,
   mergeable: Schema.Boolean,
   /** The newest note time seen, and the ids of the notes at that time. */

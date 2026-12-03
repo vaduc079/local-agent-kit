@@ -23,6 +23,7 @@ const Pipeline = Schema.Struct({
   sha: Schema.String,
   ref: Schema.NullOr(Schema.String),
   path: Schema.String,
+  finishedAt: Schema.NullOr(Timestamp),
   jobs: Schema.Struct({ nodes: Schema.Array(Job) }),
 })
 export type GlabPipeline = typeof Pipeline.Type
@@ -102,7 +103,7 @@ const DiscussionsResponse = pageResponse(Schema.Struct({ discussions: Discussion
 
 const Commit = Schema.Struct({ parent_ids: Schema.Array(Schema.String) })
 
-const PIPELINE = `id status sha ref path
+const PIPELINE = `id status sha ref path finishedAt
   jobs(retried: false) { nodes { name status kind allowFailure webPath downstreamPipeline { status } } }`
 const NOTE = `id system body createdAt lastEditedAt resolvedAt url author { username } position { filePath }
   discussion { resolvable resolved }`
@@ -112,7 +113,7 @@ const DISCUSSIONS = `pageInfo { hasNextPage endCursor }
 
 // GitLab lists the merge request's pipelines from merge request events first, then the rest, each group by ID
 // descending; the first candidate that tests the head wins. 100 candidates match the REST fallback's window; without
-// jobs they keep the query complexity at 114 of 250.
+// jobs they keep the query complexity at 115 of 250.
 const MR_QUERY = `query($project: ID!, $iid: String!) {
   currentUser { username }
   project(fullPath: $project) {

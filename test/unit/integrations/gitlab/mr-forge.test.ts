@@ -38,6 +38,7 @@ const pipeline = (id: number, sha: string, extra: object = {}) => ({
   sha,
   ref: "feature",
   path: `/group/sub/project/-/pipelines/${id}`,
+  finishedAt: null,
   jobs: { nodes: [] },
   ...extra,
 })
@@ -152,6 +153,7 @@ describe("GitLab forge", () => {
             approvedBy: { nodes: [{ username: "bob" }] },
             headPipeline: pipeline(100, HEAD, {
               status: "FAILED",
+              finishedAt: "2026-11-01T09:00:00Z",
               jobs: {
                 nodes: [
                   job("lint", { status: "FAILED", allowFailure: true }),
@@ -224,6 +226,7 @@ describe("GitLab forge", () => {
           id: 100,
           status: "failed",
           url: `${WEB}/-/pipelines/100`,
+          finished_at: "2026-11-01T09:00:00Z",
           failed_jobs: [
             { name: "unit", url: `${WEB}/-/jobs/unit` },
             { name: "e2e", url: `${WEB}/-/pipelines/100` },
@@ -264,6 +267,8 @@ describe("GitLab forge", () => {
       expect(argv).toHaveLength(1)
       expectGlabApi(argv[0]!)
       expect(argv[0]).toContain("graphql")
+      const query = optionValues(argv[0]!, "-f").find((v) => v?.startsWith("query="))
+      expect(query).toMatch(/headPipeline\s*\{[^{}]*\bfinishedAt\b/u)
       expect(optionValues(argv[0]!, "-f")).toEqual(expect.arrayContaining(["project=group/sub/project", "iid=7"]))
     }),
   )
@@ -390,6 +395,7 @@ describe("GitLab forge", () => {
         id: 602,
         status: "failed",
         url: "https://gitlab.com/fork/project/-/pipelines/602",
+        finished_at: null,
         failed_jobs: [{ name: "unit", url: "https://gitlab.com/fork/project/-/jobs/9" }],
         downstream: [],
       })

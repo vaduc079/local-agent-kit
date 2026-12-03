@@ -26,6 +26,7 @@ const SNAPSHOT: MrSnapshot = {
     id: 4242,
     status: "failed",
     url: "https://gitlab.com/group/sub/project/-/pipelines/4242",
+    finished_at: "2026-12-03T03:00:00Z",
     failed_jobs: [{ name: "test:e2e", url: "https://gitlab.com/group/sub/project/-/jobs/1" }],
     downstream: [{ job: "deploy", status: "manual" }],
   },
@@ -115,7 +116,7 @@ describe("lak mr", () => {
       expect(out.unresolved_threads[1].snippet.length).toBeLessThan(500)
       expect(yield* Schema.decodeUnknownEffect(Cursor)(out.since)).toEqual({
         head: "a1b2c3d4e5f6",
-        pipeline: { id: 4242, status: "failed" },
+        pipeline: { id: 4242, status: "failed", finished_at: "2026-12-03T03:00:00Z" },
         conflicts: false,
         mergeable: false,
         notes_through: { at: "2026-12-03T04:00:00Z", ids: ["125"] },
@@ -248,7 +249,7 @@ describe("lak mr", () => {
       { name: "pushed", before: SNAPSHOT, after: { ...SNAPSHOT, head: "f6e5d4c3b2a1", pipeline: null } },
       {
         name: "pipeline_finished",
-        before: { ...SNAPSHOT, pipeline: { ...PASSED, status: "running" } },
+        before: { ...SNAPSHOT, pipeline: { ...PASSED, status: "running", finished_at: null } },
         after: { ...SNAPSHOT, pipeline: PASSED },
       },
       { name: "conflicts", before: SNAPSHOT, after: { ...SNAPSHOT, conflicts: true } },

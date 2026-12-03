@@ -287,6 +287,7 @@ const SNAPSHOT: MrSnapshot = {
     id: 7,
     status: "success",
     url: "https://gitlab.com/group/project/-/pipelines/7",
+    finished_at: "2026-12-03T03:00:00Z",
     failed_jobs: [],
     downstream: [],
   },

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
+import { Schema } from "effect"
 import { baselineOf, detectChanges } from "../../../src/merge-request/domain/changes.js"
-import type { Baseline, MrSnapshot } from "../../../src/merge-request/domain/model.js"
+import { type Baseline, Cursor, type MrSnapshot } from "../../../src/merge-request/domain/model.js"
 
 const URL = "https://gitlab.com/group/project/-/merge_requests/42"
 
@@ -11,7 +12,14 @@ const BASE: MrSnapshot = {
   head: "aaa111",
   detailed_merge_status: "ci_still_running",
   conflicts: false,
-  pipeline: { id: 10, status: "running", url: `${URL}/pipelines/10`, failed_jobs: [], downstream: [] },
+  pipeline: {
+    id: 10,
+    status: "running",
+    url: `${URL}/pipelines/10`,
+    finished_at: null,
+    failed_jobs: [],
+    downstream: [],
+  },
   project_has_pipelines: true,
   approvals: { approved: true, approvals_left: 0, approved_by: ["someone"] },
   unresolved_threads: [],
@@ -39,14 +47,30 @@ const twice = (baseline: Baseline, mr: MrSnapshot) => {
 
 const NOTE_1 = note("1", "2026-12-03T04:00:00Z")
 
-const kindsOver = (reads: ReadonlyArray<MrSnapshot>) => {
-  let baseline = baselineOf(reads[0]!)
-  return reads.slice(1).flatMap((mr) => {
+// The change kinds of each read in turn, so a missed event cannot be hidden by a duplicate on another read.
+const kindsPerRead = (from: Baseline, reads: ReadonlyArray<MrSnapshot>) => {
+  let baseline = from
+  return reads.map((mr) => {
     const { changes, next } = detectChanges(baseline, mr)
     baseline = next
     return changes.map((c) => c.kind)
   })
 }
+
+// The pipeline the baseline holds after the first n reads.
+const pipelineAfter = (from: Baseline, reads: ReadonlyArray<MrSnapshot>, n: number) =>
+  reads.slice(0, n).reduce((baseline, mr) => detectChanges(baseline, mr).next, from).pipeline
+
+const T1 = "2026-12-03T04:00:00Z"
+const T2 = "2026-12-03T05:00:00Z"
+const failedAt = (finished_at: string | null, id = 10): MrSnapshot => ({
+  ...BASE,
+  pipeline: { ...BASE.pipeline!, id, status: "failed", finished_at },
+})
+const legacyCursor = (status: string | null): Baseline =>
+  Schema.decodeUnknownSync(Cursor)(
+    `v1.${Buffer.from(JSON.stringify({ ...baselineOf(BASE), pipeline: { id: 10, status } })).toString("base64url")}`,
+  )
 
 describe("detectChanges", () => {
   it("reports nothing against the baseline of the same read, as a watch from inspect's cursor starts", () => {
@@ -95,14 +119,55 @@ describe("detectChanges", () => {
     expect(changes).toEqual([{ kind: "pipeline_finished", status: "success", failed_jobs: [], downstream: [] }])
   })
 
-  it("a read without a pipeline keeps the reported status, so the same pipeline failing again is not news", () => {
-    const failed = { ...BASE, pipeline: { ...BASE.pipeline!, status: "failed" } }
-    expect(kindsOver([BASE, failed, { ...BASE, pipeline: null }, failed])).toEqual(["pipeline_finished"])
-  })
-
-  it("a retry of the same pipeline that runs and fails again is reported again", () => {
-    const failed = { ...BASE, pipeline: { ...BASE.pipeline!, status: "failed" } }
-    expect(kindsOver([BASE, failed, BASE, failed])).toEqual(["pipeline_finished", "pipeline_finished"])
+  const F = "pipeline_finished"
+  it.each([
+    {
+      name: "a read without a pipeline keeps the reported finish, so the later finish is news",
+      from: baselineOf(failedAt(T1)),
+      reads: [{ ...BASE, pipeline: null }, failedAt(T2)],
+      kinds: [[], [F]],
+      kept: { reads: 1, pipeline: { id: 10, status: "failed", finished_at: T1 } },
+    },
+    {
+      name: "a retry is reported once per finish, whether or not a read saw it running",
+      from: baselineOf(BASE),
+      reads: [failedAt(T1), BASE, failedAt(T1), failedAt(T2), failedAt(T2)],
+      kinds: [[F], [], [], [F], []],
+      kept: { reads: 2, pipeline: { id: 10, status: "failed", finished_at: T1 } },
+    },
+    {
+      name: "a finish read without its time keeps the known time, so the later finish is news",
+      from: baselineOf(failedAt(T1)),
+      reads: [failedAt(null), failedAt(T2)],
+      kinds: [[], [F]],
+    },
+    {
+      name: "an older finish time does not rewind the reported one",
+      from: baselineOf(failedAt(T2)),
+      reads: [failedAt(T1), failedAt(T2)],
+      kinds: [[], []],
+    },
+    {
+      name: "a new pipeline on the same head is news at the same time",
+      from: baselineOf(failedAt(T1)),
+      reads: [failedAt(T1, 11)],
+      kinds: [[F]],
+    },
+    {
+      name: "a cursor from before finish times takes the next time silently, then reports a later one",
+      from: legacyCursor("failed"),
+      reads: [failedAt(T1), failedAt(T2)],
+      kinds: [[], [F]],
+    },
+    {
+      name: "a cursor with a null legacy status reports the next finish",
+      from: legacyCursor(null),
+      reads: [failedAt(T1)],
+      kinds: [[F]],
+    },
+  ])("$name", ({ from, reads, kinds, kept }) => {
+    expect(kindsPerRead(from, reads)).toEqual(kinds)
+    if (kept) expect(pipelineAfter(from, reads, kept.reads)).toEqual(kept.pipeline)
   })
 
   it("comments reports new notes once, marking the reader's own as by_you", () => {

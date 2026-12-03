@@ -34,13 +34,22 @@ const advance = (through: Baseline["notes_through"], notes: ReadonlyArray<Note>)
     return acc
   }, through)
 
+// A retry of the same pipeline can finish in the same status between two reads; only its finish time tells.
+// Without both times (an old cursor, or a finish GitLab gave no time), the same id and status is the same result,
+// and a known time later fills in the missing one, so the next retry is news.
+const isNewFinish = (reported: Baseline["pipeline"], pipeline: NonNullable<MrSnapshot["pipeline"]>): boolean => {
+  if (reported === null || reported.id !== pipeline.id || reported.status !== pipeline.status) return true
+  if (reported.finished_at === null || pipeline.finished_at === null) return false
+  return micros(pipeline.finished_at) > micros(reported.finished_at)
+}
+
 /** A baseline of everything in this read, so a watch from it reports only what changes after it. */
 export const baselineOf = (mr: MrSnapshot, notesThrough: Baseline["notes_through"] = null): Baseline => ({
   head: mr.head,
   pipeline:
-    mr.pipeline === null
-      ? null
-      : { id: mr.pipeline.id, status: isFinal(mr.pipeline.status) ? mr.pipeline.status : null },
+    mr.pipeline !== null && isFinal(mr.pipeline.status)
+      ? { id: mr.pipeline.id, status: mr.pipeline.status, finished_at: mr.pipeline.finished_at }
+      : null,
   conflicts: mr.conflicts || mr.detailed_merge_status === "conflict",
   mergeable: decide(mr).verdict === "READY",
   notes_through: advance(notesThrough, mr.notes),
@@ -56,14 +65,9 @@ export const detectChanges = (
   const pushed = mr.head !== baseline.head
   if (pushed) changes.push({ kind: "pushed", from: baseline.head, to: mr.head })
 
-  // A push clears what was reported for the old head's pipeline. A rerun pipeline that goes back to running
-  // and finishes again in the same status is reported again.
   const reported = pushed ? null : baseline.pipeline
   const { pipeline } = mr
-  const pipelineFinished =
-    pipeline !== null &&
-    isFinal(pipeline.status) &&
-    !(reported?.id === pipeline.id && reported.status === pipeline.status)
+  const pipelineFinished = pipeline !== null && isFinal(pipeline.status) && isNewFinish(reported, pipeline)
   if (pipelineFinished)
     changes.push({
       kind: "pipeline_finished",
@@ -92,7 +96,7 @@ export const detectChanges = (
   // that cannot come.
   if (mr.state === "merged" || mr.state === "closed") changes.push({ kind: "ended", state: mr.state })
 
-  // A read without a pipeline keeps the one already reported, so it does not report its final status again.
-  const keepPipeline = !pushed && pipeline === null
-  return { changes, next: keepPipeline ? { ...current, pipeline: baseline.pipeline } : current }
+  const fillsTime = reported?.finished_at === null && current.pipeline !== null && current.pipeline.finished_at !== null
+  const nextPipeline = pipelineFinished || fillsTime ? current.pipeline : reported
+  return { changes, next: { ...current, pipeline: nextPipeline } }
 }

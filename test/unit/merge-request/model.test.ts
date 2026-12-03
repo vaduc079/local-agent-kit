@@ -74,11 +74,7 @@ describe("WatchOutput", () => {
 
 describe("Cursor", () => {
   it.effect("rejects a baseline whose pipeline status is not final", () =>
-    Effect.gen(function* () {
-      const decode = Schema.decodeUnknownEffect(Cursor)
-      expect((yield* decode(cursor("success"))).pipeline).toEqual({ id: 7, status: "success" })
-      yield* Effect.flip(decode(cursor("running")))
-    }),
+    Effect.flip(Schema.decodeEffect(Cursor)(cursor("running"))),
   )
 })
 
@@ -98,7 +94,7 @@ describe("Cursor", () => {
     Effect.gen(function* () {
       const baseline = {
         head: "a1b2c3d4e5f6",
-        pipeline: { id: 4242, status: "failed" as const },
+        pipeline: { id: 4242, status: "failed" as const, finished_at: "2026-12-03T03:00:00Z" },
         conflicts: true,
         mergeable: false,
         notes_through: { at: "2026-12-03T04:00:00Z", ids: ["1", "2"] },
