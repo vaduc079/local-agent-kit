@@ -179,6 +179,12 @@ export interface GlabClientShape {
 export class GlabClient extends Context.Service<GlabClient, GlabClientShape>()("lak/integrations/gitlab/GlabClient") {}
 
 const failed = (message: string): GlabError => new GlabError({ kind: "failed", message })
+// glab prefers a token from the environment over the stored login, so an invalid one must be fixed or unset too.
+const NOT_LOGGED_IN =
+  "glab is not logged in to gitlab.com. Run `glab auth login --hostname gitlab.com`, " +
+  "or fix or unset GITLAB_TOKEN, GITLAB_ACCESS_TOKEN or OAUTH_TOKEN if one is set."
+const ANONYMOUS_THROTTLE = "unauthenticated_traffic_per_ip"
+const RATE_LIMIT_NAME = /^ratelimit-name:\s*(\S+)\s*$/imu
 const notFound = (project: string, iid: number): GlabError =>
   new GlabError({ kind: "not_found", message: `No merge request ${project}!${iid}, or this login cannot see it.` })
 
@@ -217,7 +223,12 @@ export const glabClientLayer: Layer.Layer<GlabClient, never, ChildProcessSpawner
           const ok = Result.isSuccess(exit) && exit.success === 0 && status >= 200 && status < 300
           if (ok) return body
           const detail = `glab api failed (HTTP ${status || "none"}): ${stderr.trim() || body}`
-          if (status === 401) return yield* new GlabError({ kind: "unavailable", message: detail })
+          // gitlab.com rate-limits anonymous traffic per IP, so without a login a shared IP may get 429, not 401.
+          const header = stdout.split(/\r?\n\r?\n/u)[0] ?? ""
+          const anonymousThrottle = status === 429 && RATE_LIMIT_NAME.exec(header)?.[1] === ANONYMOUS_THROTTLE
+          if (status === 401 || anonymousThrottle) {
+            return yield* new GlabError({ kind: "unavailable", message: `${NOT_LOGGED_IN} ${detail}` })
+          }
           if (status === 404) return yield* new GlabError({ kind: "not_found", message: detail })
           return yield* failed(detail)
         }),
@@ -254,7 +265,7 @@ export const glabClientLayer: Layer.Layer<GlabClient, never, ChildProcessSpawner
           const data = yield* graphql("merge request", MrResponse, MR_QUERY, vars)
           // An anonymous request still succeeds, with no current user: glab has no login for gitlab.com.
           if (data.currentUser === null) {
-            return yield* new GlabError({ kind: "unavailable", message: "glab is not logged in to gitlab.com." })
+            return yield* new GlabError({ kind: "unavailable", message: NOT_LOGGED_IN })
           }
           const mr = data.project?.mergeRequest
           if (mr === null || mr === undefined) return yield* notFound(project, iid)

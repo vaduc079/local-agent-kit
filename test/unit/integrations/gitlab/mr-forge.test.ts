@@ -522,17 +522,46 @@ describe("GitLab forge errors", () => {
     }),
   )
 
-  it.effect("a rejected token (HTTP 401) is FORGE_UNAVAILABLE", () =>
+  it.effect.each([
+    {
+      name: "a rejected token (HTTP 401)",
+      reply: http("401 Unauthorized", { errors: [{ message: "Invalid token" }] }, 1),
+    },
+    {
+      name: "an anonymous request throttled (HTTP 429)",
+      reply: {
+        stdout:
+          "HTTP/2.0 429 Too Many Requests\nRatelimit-Name: unauthenticated_traffic_per_ip\n\n" +
+          JSON.stringify({ message: "Retry later" }),
+        exit: 1,
+        stderr: "glab: HTTP 429\nglab: rate limited by unauthenticated_traffic_per_ip, retry after 48m52s",
+      },
+    },
+    { name: "an anonymous read with no current user", reply: ok(mrData({}, { currentUser: null })) },
+  ])("$name is FORGE_UNAVAILABLE with a login hint", ({ reply }) =>
     Effect.gen(function* () {
-      const { error } = yield* errorOf([http("401 Unauthorized", { errors: [{ message: "Invalid token" }] }, 1)])
+      const { error } = yield* errorOf([reply])
       expect(error.code).toBe("FORGE_UNAVAILABLE")
+      expect(error.message).toContain("glab auth login --hostname gitlab.com")
+      expect(error.message).toMatch(/fix or unset/iu)
+      for (const name of ["GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "OAUTH_TOKEN"]) {
+        expect(error.message).toContain(name)
+      }
     }),
   )
 
-  it.effect("no login (an anonymous read with no current user) is FORGE_UNAVAILABLE", () =>
+  it.effect("a logged-in request throttled (HTTP 429) is FORGE_ERROR", () =>
     Effect.gen(function* () {
-      const { error } = yield* errorOf([ok(mrData({}, { currentUser: null }))])
-      expect(error.code).toBe("FORGE_UNAVAILABLE")
+      const { error } = yield* errorOf([
+        {
+          stdout:
+            "HTTP/2.0 429 Too Many Requests\nRatelimit-Name: throttle_authenticated_api\n\n" +
+            "Unauthenticated traffic has a separate limit. Retry later.",
+          stderr: "glab: HTTP 429",
+          exit: 1,
+        },
+      ])
+      expect(error.code).toBe("FORGE_ERROR")
     }),
   )
 
