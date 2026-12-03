@@ -179,6 +179,16 @@ describe("lak mr", () => {
       ],
     },
     {
+      name: "a cursor with both legacy flags and draft",
+      args: [
+        "mr",
+        "watch",
+        URL,
+        "--since",
+        `v1.${b64({ head: "a", pipeline: null, conflicts: false, mergeable: false, draft: true, notes_through: null })}`,
+      ],
+    },
+    {
       name: "a cursor with a bad note time",
       args: [
         "mr",

@@ -134,10 +134,11 @@ const Baseline = Schema.Struct({
 export type Baseline = typeof Baseline.Type
 
 // Cursors from before the verdict was kept hold `conflicts` and `mergeable` instead.
-const { verdict: _, ...sharedFields } = Baseline.fields
+const { verdict: _verdict, draft: _draft, ...sharedFields } = Baseline.fields
 const LegacyBaseline = Schema.Struct({
   ...sharedFields,
   verdict: Schema.optionalKey(Schema.Never),
+  draft: Schema.optionalKey(Schema.Never),
   conflicts: Schema.Boolean,
   mergeable: Schema.Boolean,
 })
@@ -149,7 +150,7 @@ const WireBaseline = WireFields.pipe(
       decode: (wire: typeof WireFields.Type): Baseline => {
         if (!("conflicts" in wire)) return wire
         const { conflicts, mergeable, ...rest } = wire
-        return { ...rest, verdict: conflicts ? "CONFLICTS" : mergeable ? "READY" : "WAITING" }
+        return { ...rest, draft: false, verdict: conflicts ? "CONFLICTS" : mergeable ? "READY" : "WAITING" }
       },
       encode: (baseline: Baseline): typeof WireFields.Type => baseline,
     }),

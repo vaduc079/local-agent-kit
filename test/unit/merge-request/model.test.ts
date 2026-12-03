@@ -47,6 +47,8 @@ describe("WatchOutput", () => {
             ],
           },
           { kind: "verdict", from: "WAITING", to: "NOT_MERGEABLE", reason: "merge status not_approved" },
+          { kind: "draft", draft: true },
+          { kind: "draft", draft: false },
           { kind: "ended", state: "merged" },
         ],
         since: "v1.e30",
