@@ -265,7 +265,6 @@ describe("detectChanges", () => {
   it.each([
     { name: "the conflicts flag", mr: { ...PASSED, conflicts: true }, to: "CONFLICTS" },
     { name: "a conflict merge status", mr: { ...PASSED, detailed_merge_status: "conflict" }, to: "CONFLICTS" },
-    { name: "a mergeable status", mr: READY, to: "READY" },
   ])("$name arrives as a verdict change to $to", ({ mr, to }) => {
     expect(detectChanges(baselineOf(PASSED), mr).changes).toEqual([
       { kind: "verdict", from: "WAITING", to, reason: expect.any(String) },

@@ -125,7 +125,6 @@ const Baseline = Schema.Struct({
       finished_at: Schema.NullOr(Timestamp).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
     }),
   ),
-  /** The verdict of the read this baseline came from. */
   verdict: Verdict,
   /** The newest note time seen, and the ids of the notes at that time. */
   notes_through: Schema.NullOr(Schema.Struct({ at: Timestamp, ids: Schema.Array(Schema.String) })),
@@ -134,20 +133,17 @@ export type Baseline = typeof Baseline.Type
 
 // Cursors from before the verdict was kept hold `conflicts` and `mergeable` instead.
 const { verdict: _, ...sharedFields } = Baseline.fields
-const WireFields = Schema.Struct({
-  ...sharedFields,
-  verdict: Schema.optionalKey(Verdict),
-  conflicts: Schema.optionalKey(Schema.Boolean),
-  mergeable: Schema.optionalKey(Schema.Boolean),
-})
+const LegacyBaseline = Schema.Struct({ ...sharedFields, conflicts: Schema.Boolean, mergeable: Schema.Boolean })
+const WireFields = Schema.Union([Baseline, LegacyBaseline])
 const WireBaseline = WireFields.pipe(
   Schema.decodeTo(
     Schema.toType(Baseline),
     SchemaTransformation.transform({
-      decode: ({ verdict, conflicts, mergeable, ...rest }: typeof WireFields.Type): Baseline => ({
-        ...rest,
-        verdict: verdict ?? (conflicts === true ? "CONFLICTS" : mergeable === true ? "READY" : "WAITING"),
-      }),
+      decode: (wire: typeof WireFields.Type): Baseline => {
+        if ("verdict" in wire) return wire
+        const { conflicts, mergeable, ...rest } = wire
+        return { ...rest, verdict: conflicts ? "CONFLICTS" : mergeable ? "READY" : "WAITING" }
+      },
       encode: (baseline: Baseline): typeof WireFields.Type => baseline,
     }),
   ),

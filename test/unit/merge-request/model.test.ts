@@ -13,8 +13,7 @@ const wake = (status: string) => ({
   hints: [],
 })
 
-// The v1 shape from before the verdict was kept, with `conflicts` and `mergeable`.
-const cursor = (status: string, flags = { conflicts: false, mergeable: false }) =>
+const legacyCursor = (status: string, flags = { conflicts: false, mergeable: false }) =>
   `v1.${Buffer.from(
     JSON.stringify({ head: "a1b2c3d4e5f6", pipeline: { id: 7, status }, ...flags, notes_through: null }),
   ).toString("base64url")}`
@@ -68,7 +67,7 @@ describe("WatchOutput", () => {
 
 describe("Cursor", () => {
   it.effect("rejects a baseline whose pipeline status is not final", () =>
-    Effect.flip(Schema.decodeEffect(Cursor)(cursor("running"))),
+    Effect.flip(Schema.decodeEffect(Cursor)(legacyCursor("running"))),
   )
 })
 
@@ -95,6 +94,10 @@ describe("Cursor", () => {
       const wire = yield* Schema.encodeEffect(Cursor)(baseline)
       expect(wire).toMatch(/^v1\.[\w-]+$/u)
       expect(yield* Schema.decodeUnknownEffect(Cursor)(wire)).toEqual(baseline)
+      const emitted = JSON.parse(Buffer.from(wire.slice(3), "base64url").toString())
+      expect(emitted).toHaveProperty("verdict", "PIPELINE_FAILED")
+      expect(emitted).not.toHaveProperty("conflicts")
+      expect(emitted).not.toHaveProperty("mergeable")
     }),
   )
 
@@ -105,7 +108,7 @@ describe("Cursor", () => {
   ])("decodes a cursor from before the verdict, conflicts $conflicts mergeable $mergeable, as $verdict", (flags) =>
     Effect.gen(function* () {
       const { verdict, ...old } = flags
-      const decoded = yield* Schema.decodeUnknownEffect(Cursor)(`${cursor("failed", old)}`)
+      const decoded = yield* Schema.decodeUnknownEffect(Cursor)(legacyCursor("failed", old))
       expect(decoded).toEqual({
         head: "a1b2c3d4e5f6",
         pipeline: { id: 7, status: "failed", finished_at: null },

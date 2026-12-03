@@ -158,6 +158,16 @@ describe("lak mr", () => {
     { name: "a malformed cursor", args: ["mr", "watch", URL, "--since", "v1.not-a-cursor"] },
     { name: "a cursor of the wrong shape", args: ["mr", "watch", URL, "--since", `v1.${b64({ head: 1 })}`] },
     {
+      name: "a cursor with neither a verdict nor both legacy flags",
+      args: [
+        "mr",
+        "watch",
+        URL,
+        "--since",
+        `v1.${b64({ head: "a", pipeline: null, conflicts: false, notes_through: null })}`,
+      ],
+    },
+    {
       name: "a cursor with a bad note time",
       args: [
         "mr",
