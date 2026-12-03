@@ -13,15 +13,10 @@ const wake = (status: string) => ({
   hints: [],
 })
 
-const cursor = (status: string) =>
+// The v1 shape from before the verdict was kept, with `conflicts` and `mergeable`.
+const cursor = (status: string, flags = { conflicts: false, mergeable: false }) =>
   `v1.${Buffer.from(
-    JSON.stringify({
-      head: "a1b2c3d4e5f6",
-      pipeline: { id: 7, status },
-      conflicts: false,
-      mergeable: false,
-      notes_through: null,
-    }),
+    JSON.stringify({ head: "a1b2c3d4e5f6", pipeline: { id: 7, status }, ...flags, notes_through: null }),
   ).toString("base64url")}`
 
 describe("WatchOutput", () => {
@@ -52,8 +47,7 @@ describe("WatchOutput", () => {
               },
             ],
           },
-          { kind: "conflicts" },
-          { kind: "mergeable" },
+          { kind: "verdict", from: "WAITING", to: "NOT_MERGEABLE", reason: "merge status not_approved" },
           { kind: "ended", state: "merged" },
         ],
         since: "v1.e30",
@@ -95,13 +89,29 @@ describe("Cursor", () => {
       const baseline = {
         head: "a1b2c3d4e5f6",
         pipeline: { id: 4242, status: "failed" as const, finished_at: "2026-12-03T03:00:00Z" },
-        conflicts: true,
-        mergeable: false,
+        verdict: "PIPELINE_FAILED" as const,
         notes_through: { at: "2026-12-03T04:00:00Z", ids: ["1", "2"] },
       }
       const wire = yield* Schema.encodeEffect(Cursor)(baseline)
       expect(wire).toMatch(/^v1\.[\w-]+$/u)
       expect(yield* Schema.decodeUnknownEffect(Cursor)(wire)).toEqual(baseline)
+    }),
+  )
+
+  it.effect.each([
+    { conflicts: true, mergeable: true, verdict: "CONFLICTS" },
+    { conflicts: false, mergeable: true, verdict: "READY" },
+    { conflicts: false, mergeable: false, verdict: "WAITING" },
+  ])("decodes a cursor from before the verdict, conflicts $conflicts mergeable $mergeable, as $verdict", (flags) =>
+    Effect.gen(function* () {
+      const { verdict, ...old } = flags
+      const decoded = yield* Schema.decodeUnknownEffect(Cursor)(`${cursor("failed", old)}`)
+      expect(decoded).toEqual({
+        head: "a1b2c3d4e5f6",
+        pipeline: { id: 7, status: "failed", finished_at: null },
+        verdict,
+        notes_through: null,
+      })
     }),
   )
 })

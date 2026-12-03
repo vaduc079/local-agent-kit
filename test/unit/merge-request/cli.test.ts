@@ -117,8 +117,7 @@ describe("lak mr", () => {
       expect(yield* Schema.decodeUnknownEffect(Cursor)(out.since)).toEqual({
         head: "a1b2c3d4e5f6",
         pipeline: { id: 4242, status: "failed", finished_at: "2026-12-03T03:00:00Z" },
-        conflicts: false,
-        mergeable: false,
+        verdict: "PIPELINE_FAILED",
         notes_through: { at: "2026-12-03T04:00:00Z", ids: ["125"] },
       })
       // The watch command decodes its flags with this schema before polling.
@@ -165,7 +164,7 @@ describe("lak mr", () => {
         "watch",
         URL,
         "--since",
-        `v1.${b64({ head: "a", pipeline: null, conflicts: false, mergeable: false, notes_through: { at: "yesterday", ids: [] } })}`,
+        `v1.${b64({ head: "a", pipeline: null, verdict: "WAITING", notes_through: { at: "yesterday", ids: [] } })}`,
       ],
     },
   ])("$name is INVALID_ARGUMENT, exit 2, without reading the forge", ({ args }) =>
@@ -246,21 +245,36 @@ describe("lak mr", () => {
       })
 
     it.effect.each([
-      { name: "pushed", before: SNAPSHOT, after: { ...SNAPSHOT, head: "f6e5d4c3b2a1", pipeline: null } },
+      {
+        name: "pushed",
+        before: SNAPSHOT,
+        after: { ...SNAPSHOT, head: "f6e5d4c3b2a1", pipeline: null },
+        kinds: ["pushed"],
+      },
       {
         name: "pipeline_finished",
         before: { ...SNAPSHOT, pipeline: { ...PASSED, status: "running", finished_at: null } },
         after: { ...SNAPSHOT, pipeline: PASSED },
+        kinds: ["pipeline_finished", "verdict"],
       },
-      { name: "conflicts", before: SNAPSHOT, after: { ...SNAPSHOT, conflicts: true } },
-      { name: "mergeable", before: { ...READY, detailed_merge_status: "not_approved" }, after: READY },
-      { name: "ended", before: SNAPSHOT, after: { ...SNAPSHOT, state: "merged" as const } },
-    ])("a $name change after the first read wakes the watch", ({ name, before, after }) =>
+      {
+        name: "verdict",
+        before: { ...READY, detailed_merge_status: "not_approved" },
+        after: READY,
+        kinds: ["verdict"],
+      },
+      {
+        name: "ended",
+        before: SNAPSHOT,
+        after: { ...SNAPSHOT, state: "merged" as const },
+        kinds: ["verdict", "ended"],
+      },
+    ])("a $name change after the first read wakes the watch", ({ before, after, kinds }) =>
       Effect.gen(function* () {
         const { exit, stdout, stderr, calls } = yield* watchFor([], makeFakeForge([before, after]), "60 seconds")
         expect({ exit, stderr, polls: calls.length }).toEqual({ exit: 0, stderr: "", polls: 2 })
         const out = JSON.parse(stdout)
-        expect(out.changes.map((c: { kind: string }) => c.kind)).toEqual([name])
+        expect(out.changes.map((c: { kind: string }) => c.kind)).toEqual(kinds)
         expect(out).toMatchObject({ status: "woke", url: URL, head: after.head })
       }),
     )
@@ -348,8 +362,7 @@ describe("lak mr", () => {
         const since = yield* Schema.encodeEffect(Cursor)({
           head: "f6e5d4c3b2a1",
           pipeline: null,
-          conflicts: false,
-          mergeable: false,
+          verdict: "WAITING",
           notes_through: { at: "2026-12-03T04:00:00Z", ids: ["125"] },
         })
         const { exit, stdout, calls } = yield* watchFor(["--since", since], makeFakeForge([SNAPSHOT]), "1 second")
@@ -357,7 +370,11 @@ describe("lak mr", () => {
           exit: 0,
           notesAfter: ["2026-12-03T04:00:00Z"],
         })
-        expect(JSON.parse(stdout).changes.map((c: { kind: string }) => c.kind)).toEqual(["pushed", "pipeline_finished"])
+        expect(JSON.parse(stdout).changes.map((c: { kind: string }) => c.kind)).toEqual([
+          "pushed",
+          "pipeline_finished",
+          "verdict",
+        ])
       }),
     )
 
@@ -483,8 +500,7 @@ describe("lak mr", () => {
         const since = yield* Schema.encodeEffect(Cursor)({
           head: SNAPSHOT.head,
           pipeline: null,
-          conflicts: false,
-          mergeable: false,
+          verdict: "PIPELINE_FAILED",
           notes_through: null,
         })
         const { fake, state } = blockedForge()

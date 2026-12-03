@@ -39,7 +39,7 @@ CLI: `lak agent new|send|type|wait|inspect|close`. MCP offers all but `wait`, wh
 - Only one party types into an agent at a time.
 - From Codex's shell, `lak agent wait` needs a sandbox that allows network access, to reach the Rex socket.
 
-`lak mr inspect|watch <gitlab.com MR URL>` (alias `merge-request`) reads a merge request through a logged-in `glab`, with no terminal runtime needed. `inspect` (MCP `mr_inspect`) shows its state, pipeline, threads and merge verdict; run `lak mr watch <url> --since <since>` in the background to be woken on a push, pipeline result, comment, conflict, readiness or close.
+`lak mr inspect|watch <gitlab.com MR URL>` (alias `merge-request`) reads a merge request through a logged-in `glab`, with no terminal runtime needed. `inspect` (MCP `mr_inspect`) shows its state, pipeline, threads and merge verdict; run `lak mr watch <url> --since <since>` in the background to be woken on a push, pipeline result, comment, merge verdict change or close.
 
 See `lak --help` for the rest.
 

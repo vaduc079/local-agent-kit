@@ -99,18 +99,17 @@ export const MrSnapshot = Schema.Struct({
 })
 export type MrSnapshot = typeof MrSnapshot.Type
 
-const MergeVerdict = Schema.Struct({
-  verdict: Schema.Literals([
-    "READY",
-    "WAITING",
-    "CONFLICTS",
-    "UNRESOLVED_THREADS",
-    "PIPELINE_FAILED",
-    "NOT_MERGEABLE",
-    "MERGED_OR_CLOSED",
-  ]),
-  reason: Schema.String,
-})
+const Verdict = Schema.Literals([
+  "READY",
+  "WAITING",
+  "CONFLICTS",
+  "UNRESOLVED_THREADS",
+  "PIPELINE_FAILED",
+  "NOT_MERGEABLE",
+  "MERGED_OR_CLOSED",
+])
+
+const MergeVerdict = Schema.Struct({ verdict: Verdict, reason: Schema.String })
 export type MergeVerdict = typeof MergeVerdict.Type
 
 export const FinalStatus = Schema.Literals(["success", "failed", "canceled", "manual"])
@@ -126,12 +125,33 @@ const Baseline = Schema.Struct({
       finished_at: Schema.NullOr(Timestamp).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
     }),
   ),
-  conflicts: Schema.Boolean,
-  mergeable: Schema.Boolean,
+  /** The verdict of the read this baseline came from. */
+  verdict: Verdict,
   /** The newest note time seen, and the ids of the notes at that time. */
   notes_through: Schema.NullOr(Schema.Struct({ at: Timestamp, ids: Schema.Array(Schema.String) })),
 })
 export type Baseline = typeof Baseline.Type
+
+// Cursors from before the verdict was kept hold `conflicts` and `mergeable` instead.
+const { verdict: _, ...sharedFields } = Baseline.fields
+const WireFields = Schema.Struct({
+  ...sharedFields,
+  verdict: Schema.optionalKey(Verdict),
+  conflicts: Schema.optionalKey(Schema.Boolean),
+  mergeable: Schema.optionalKey(Schema.Boolean),
+})
+const WireBaseline = WireFields.pipe(
+  Schema.decodeTo(
+    Schema.toType(Baseline),
+    SchemaTransformation.transform({
+      decode: ({ verdict, conflicts, mergeable, ...rest }: typeof WireFields.Type): Baseline => ({
+        ...rest,
+        verdict: verdict ?? (conflicts === true ? "CONFLICTS" : mergeable === true ? "READY" : "WAITING"),
+      }),
+      encode: (baseline: Baseline): typeof WireFields.Type => baseline,
+    }),
+  ),
+)
 
 /** The wire cursor: `v1.<base64url JSON of the baseline>`. Callers treat it as opaque. */
 export const Cursor = Schema.String.check(
@@ -142,7 +162,7 @@ export const Cursor = Schema.String.check(
       Schema.StringFromBase64Url,
       SchemaTransformation.transform({ decode: (s: string) => s.slice(3), encode: (s: string) => `v1.${s}` }),
     ),
-    Schema.decodeTo(Schema.fromJsonString(Baseline)),
+    Schema.decodeTo(Schema.fromJsonString(WireBaseline)),
   )
   .annotate({ description: "A `since` value that `lak mr inspect` or `lak mr watch` printed." })
 
@@ -164,8 +184,7 @@ const Change = Schema.Union([
     downstream: Schema.Array(Downstream),
   }),
   Schema.Struct({ kind: Schema.Literal("comments"), comments: Schema.Array(Comment) }),
-  Schema.Struct({ kind: Schema.Literal("conflicts") }),
-  Schema.Struct({ kind: Schema.Literal("mergeable") }),
+  Schema.Struct({ kind: Schema.Literal("verdict"), from: Verdict, to: Verdict, reason: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("ended"), state: Schema.Literals(["merged", "closed"]) }),
 ])
 export type Change = typeof Change.Type

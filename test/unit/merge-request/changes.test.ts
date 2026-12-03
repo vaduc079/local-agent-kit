@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Schema } from "effect"
 import { baselineOf, detectChanges } from "../../../src/merge-request/domain/changes.js"
-import { type Baseline, Cursor, type MrSnapshot } from "../../../src/merge-request/domain/model.js"
+import { type Baseline, type Change, Cursor, type MrSnapshot } from "../../../src/merge-request/domain/model.js"
 
 const URL = "https://gitlab.com/group/project/-/merge_requests/42"
 
@@ -47,19 +47,30 @@ const twice = (baseline: Baseline, mr: MrSnapshot) => {
 
 const NOTE_1 = note("1", "2026-12-03T04:00:00Z")
 
+// A pipeline result also moves the verdict; tests of other kinds leave that change out.
+const withoutVerdict = (changes: ReadonlyArray<Change>) => changes.filter((c) => c.kind !== "verdict")
+
 // The change kinds of each read in turn, so a missed event cannot be hidden by a duplicate on another read.
 const kindsPerRead = (from: Baseline, reads: ReadonlyArray<MrSnapshot>) => {
   let baseline = from
   return reads.map((mr) => {
     const { changes, next } = detectChanges(baseline, mr)
     baseline = next
-    return changes.map((c) => c.kind)
+    return withoutVerdict(changes).map((c) => c.kind)
   })
 }
 
 // The pipeline the baseline holds after the first n reads.
 const pipelineAfter = (from: Baseline, reads: ReadonlyArray<MrSnapshot>, n: number) =>
   reads.slice(0, n).reduce((baseline, mr) => detectChanges(baseline, mr).next, from).pipeline
+
+// Pipeline passed while the forge still checks the merge status: WAITING.
+const PASSED: MrSnapshot = {
+  ...BASE,
+  detailed_merge_status: "checking",
+  pipeline: { ...BASE.pipeline!, status: "success" },
+}
+const READY: MrSnapshot = { ...PASSED, detailed_merge_status: "mergeable" }
 
 const T1 = "2026-12-03T04:00:00Z"
 const T2 = "2026-12-03T05:00:00Z"
@@ -104,7 +115,7 @@ describe("detectChanges", () => {
       downstream: [{ job: "deploy", status: "manual" }],
     }
     const { changes, again } = twice(baselineOf(BASE), { ...BASE, pipeline })
-    expect(changes).toEqual([
+    expect(withoutVerdict(changes)).toEqual([
       { kind: "pipeline_finished", status, failed_jobs: pipeline.failed_jobs, downstream: pipeline.downstream },
     ])
     expect(again).toEqual([])
@@ -224,25 +235,49 @@ describe("detectChanges", () => {
     expect(detectChanges(next, { ...BASE, notes: [NOTE_1] }).changes).toEqual([])
   })
 
-  it.each([
-    { name: "the conflicts flag", mr: { ...BASE, conflicts: true } },
-    { name: "a conflict merge status", mr: { ...BASE, detailed_merge_status: "conflict" } },
-  ])("conflicts fires once on $name", ({ mr }) => {
-    const { changes, again } = twice(baselineOf(BASE), mr)
-    expect(changes).toEqual([{ kind: "conflicts" }])
+  it("verdict fires once when a settled merge status leaves WAITING, with the verdict's reason", () => {
+    const { changes, again } = twice(baselineOf(PASSED), { ...PASSED, detailed_merge_status: "not_approved" })
+    expect(changes).toEqual([
+      {
+        kind: "verdict",
+        from: "WAITING",
+        to: "NOT_MERGEABLE",
+        reason: "merge status not_approved; only approval is pending",
+      },
+    ])
     expect(again).toEqual([])
   })
 
-  it("mergeable fires once when the verdict becomes READY", () => {
-    const ready = { ...BASE, detailed_merge_status: "mergeable", pipeline: { ...BASE.pipeline!, status: "success" } }
-    const { changes, again } = twice(baselineOf({ ...ready, detailed_merge_status: "not_approved" }), ready)
-    expect(changes).toEqual([{ kind: "mergeable" }])
-    expect(again).toEqual([])
+  it("a move into WAITING is not reported but is kept, so the move back to READY is", () => {
+    const { changes, next } = detectChanges(baselineOf(READY), PASSED)
+    expect(changes).toEqual([])
+    expect(detectChanges(next, READY).changes).toEqual([
+      { kind: "verdict", from: "WAITING", to: "READY", reason: expect.any(String) },
+    ])
+  })
+
+  it("a new reason under the same verdict is not a change", () => {
+    const draft = { ...PASSED, draft: true }
+    const notApproved = { ...PASSED, detailed_merge_status: "not_approved" }
+    expect(detectChanges(baselineOf(notApproved), draft).changes).toEqual([])
+  })
+
+  it.each([
+    { name: "the conflicts flag", mr: { ...PASSED, conflicts: true }, to: "CONFLICTS" },
+    { name: "a conflict merge status", mr: { ...PASSED, detailed_merge_status: "conflict" }, to: "CONFLICTS" },
+    { name: "a mergeable status", mr: READY, to: "READY" },
+  ])("$name arrives as a verdict change to $to", ({ mr, to }) => {
+    expect(detectChanges(baselineOf(PASSED), mr).changes).toEqual([
+      { kind: "verdict", from: "WAITING", to, reason: expect.any(String) },
+    ])
   })
 
   it.each(["merged", "closed"] as const)("ended reports %s on every read, since nothing more can come", (state) => {
     const { changes, again } = twice(baselineOf(BASE), { ...BASE, state })
-    expect(changes).toEqual([{ kind: "ended", state }])
+    expect(changes).toEqual([
+      { kind: "verdict", from: "WAITING", to: "MERGED_OR_CLOSED", reason: `MR is ${state}` },
+      { kind: "ended", state },
+    ])
     expect(again).toEqual([{ kind: "ended", state }])
   })
 })

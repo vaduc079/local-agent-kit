@@ -50,8 +50,7 @@ export const baselineOf = (mr: MrSnapshot, notesThrough: Baseline["notes_through
     mr.pipeline !== null && isFinal(mr.pipeline.status)
       ? { id: mr.pipeline.id, status: mr.pipeline.status, finished_at: mr.pipeline.finished_at }
       : null,
-  conflicts: mr.conflicts || mr.detailed_merge_status === "conflict",
-  mergeable: decide(mr).verdict === "READY",
+  verdict: decide(mr).verdict,
   notes_through: advance(notesThrough, mr.notes),
 })
 
@@ -90,8 +89,10 @@ export const detectChanges = (
       })),
     })
 
-  if (current.conflicts && !baseline.conflicts) changes.push({ kind: "conflicts" })
-  if (current.mergeable && !baseline.mergeable) changes.push({ kind: "mergeable" })
+  // A move into WAITING is kept but not reported: it settles on its own, and the verdict it settles on is the news.
+  const { verdict, reason } = decide(mr)
+  if (verdict !== baseline.verdict && verdict !== "WAITING")
+    changes.push({ kind: "verdict", from: baseline.verdict, to: verdict, reason })
   // Not kept in the baseline: a watch on an ended merge request returns at once instead of waiting for news
   // that cannot come.
   if (mr.state === "merged" || mr.state === "closed") changes.push({ kind: "ended", state: mr.state })
