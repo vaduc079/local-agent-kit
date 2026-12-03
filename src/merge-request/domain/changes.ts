@@ -51,6 +51,7 @@ export const baselineOf = (mr: MrSnapshot, notesThrough: Baseline["notes_through
       ? { id: mr.pipeline.id, status: mr.pipeline.status, finished_at: mr.pipeline.finished_at }
       : null,
   verdict: decide(mr).verdict,
+  draft: mr.draft,
   notes_through: advance(notesThrough, mr.notes),
 })
 
@@ -93,6 +94,8 @@ export const detectChanges = (
   const { verdict, reason } = decide(mr)
   if (verdict !== baseline.verdict && verdict !== "WAITING")
     changes.push({ kind: "verdict", from: baseline.verdict, to: verdict, reason })
+  // Leaving draft can keep the verdict (NOT_MERGEABLE while approval is pending), and the forge logs it as a system note.
+  if (mr.draft !== baseline.draft) changes.push({ kind: "draft", draft: mr.draft })
   // Not kept in the baseline: a watch on an ended merge request returns at once instead of waiting for news
   // that cannot come.
   if (mr.state === "merged" || mr.state === "closed") changes.push({ kind: "ended", state: mr.state })

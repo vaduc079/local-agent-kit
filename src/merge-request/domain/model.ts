@@ -126,6 +126,8 @@ const Baseline = Schema.Struct({
     }),
   ),
   verdict: Verdict,
+  // Missing only in cursors from before draft was kept: at most one extra wake, on a draft merge request.
+  draft: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
   /** The newest note time seen, and the ids of the notes at that time. */
   notes_through: Schema.NullOr(Schema.Struct({ at: Timestamp, ids: Schema.Array(Schema.String) })),
 })
@@ -186,6 +188,7 @@ const Change = Schema.Union([
   }),
   Schema.Struct({ kind: Schema.Literal("comments"), comments: Schema.Array(Comment) }),
   Schema.Struct({ kind: Schema.Literal("verdict"), from: Verdict, to: Verdict, reason: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("draft"), draft: Schema.Boolean }),
   Schema.Struct({ kind: Schema.Literal("ended"), state: Schema.Literals(["merged", "closed"]) }),
 ])
 export type Change = typeof Change.Type

@@ -89,6 +89,7 @@ describe("Cursor", () => {
         head: "a1b2c3d4e5f6",
         pipeline: { id: 4242, status: "failed" as const, finished_at: "2026-12-03T03:00:00Z" },
         verdict: "PIPELINE_FAILED" as const,
+        draft: true,
         notes_through: { at: "2026-12-03T04:00:00Z", ids: ["1", "2"] },
       }
       const wire = yield* Schema.encodeEffect(Cursor)(baseline)
@@ -113,8 +114,19 @@ describe("Cursor", () => {
         head: "a1b2c3d4e5f6",
         pipeline: { id: 7, status: "failed", finished_at: null },
         verdict,
+        draft: false,
         notes_through: null,
       })
+    }),
+  )
+
+  it.effect("decodes a cursor from before draft was kept as not draft, and re-encodes it with draft", () =>
+    Effect.gen(function* () {
+      const old = { head: "a1b2c3d4e5f6", pipeline: null, verdict: "NOT_MERGEABLE", notes_through: null }
+      const decoded = yield* Schema.decodeEffect(Cursor)(`v1.${Buffer.from(JSON.stringify(old)).toString("base64url")}`)
+      expect(decoded).toEqual({ ...old, draft: false })
+      const wire = yield* Schema.encodeEffect(Cursor)(decoded)
+      expect(JSON.parse(Buffer.from(wire.slice(3), "base64url").toString())).toEqual({ ...old, draft: false })
     }),
   )
 })

@@ -256,10 +256,26 @@ describe("detectChanges", () => {
     ])
   })
 
-  it("a new reason under the same verdict is not a change", () => {
-    const draft = { ...PASSED, draft: true }
+  it("a new reason under the same verdict, with draft unchanged, is not a change", () => {
+    const blocked = { ...PASSED, detailed_merge_status: "blocked_status" }
     const notApproved = { ...PASSED, detailed_merge_status: "not_approved" }
-    expect(detectChanges(baselineOf(notApproved), draft).changes).toEqual([])
+    expect(detectChanges(baselineOf(notApproved), blocked).changes).toEqual([])
+  })
+
+  it("leaving draft wakes once even when the verdict stays NOT_MERGEABLE", () => {
+    const notApproved = { ...PASSED, detailed_merge_status: "not_approved" }
+    const { changes, again } = twice(baselineOf({ ...notApproved, draft: true }), notApproved)
+    expect(changes).toEqual([{ kind: "draft", draft: false }])
+    expect(again).toEqual([])
+  })
+
+  it("marking draft wakes with the verdict change it causes", () => {
+    const { changes, again } = twice(baselineOf(READY), { ...READY, draft: true })
+    expect(changes).toEqual([
+      { kind: "verdict", from: "READY", to: "NOT_MERGEABLE", reason: "MR is draft" },
+      { kind: "draft", draft: true },
+    ])
+    expect(again).toEqual([])
   })
 
   it.each([

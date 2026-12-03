@@ -118,6 +118,7 @@ describe("lak mr", () => {
         head: "a1b2c3d4e5f6",
         pipeline: { id: 4242, status: "failed", finished_at: "2026-12-03T03:00:00Z" },
         verdict: "PIPELINE_FAILED",
+        draft: false,
         notes_through: { at: "2026-12-03T04:00:00Z", ids: ["125"] },
       })
       // The watch command decodes its flags with this schema before polling.
@@ -185,6 +186,16 @@ describe("lak mr", () => {
         URL,
         "--since",
         `v1.${b64({ head: "a", pipeline: null, verdict: "WAITING", notes_through: { at: "yesterday", ids: [] } })}`,
+      ],
+    },
+    {
+      name: "a cursor with a non-boolean draft",
+      args: [
+        "mr",
+        "watch",
+        URL,
+        "--since",
+        `v1.${b64({ head: "a", pipeline: null, verdict: "WAITING", draft: "yes", notes_through: null })}`,
       ],
     },
   ])("$name is INVALID_ARGUMENT, exit 2, without reading the forge", ({ args }) =>
@@ -383,6 +394,7 @@ describe("lak mr", () => {
           head: "f6e5d4c3b2a1",
           pipeline: null,
           verdict: "WAITING",
+          draft: false,
           notes_through: { at: "2026-12-03T04:00:00Z", ids: ["125"] },
         })
         const { exit, stdout, calls } = yield* watchFor(["--since", since], makeFakeForge([SNAPSHOT]), "1 second")
@@ -521,6 +533,7 @@ describe("lak mr", () => {
           head: SNAPSHOT.head,
           pipeline: null,
           verdict: "PIPELINE_FAILED",
+          draft: false,
           notes_through: null,
         })
         const { fake, state } = blockedForge()
