@@ -414,6 +414,17 @@ describe("GitLab forge", () => {
     }),
   )
 
+  it.effect("a merge request with no head commit is FORGE_ERROR naming it", () =>
+    Effect.gen(function* () {
+      const { error, argv } = yield* errorOf([
+        ok(mrData({ diffHeadSha: null, discussions: discussionsPage([], "next") })),
+      ])
+      expect(error.code).toBe("FORGE_ERROR")
+      expect(error.message).toContain("no head commit for group/sub/project!7")
+      expect(argv).toHaveLength(1)
+    }),
+  )
+
   it.effect("has no pipeline when none tests the head, and reports whether the project runs CI", () =>
     Effect.gen(function* () {
       const body = mrData({ headPipeline: pipeline(100, "f".repeat(40)) })
@@ -629,13 +640,19 @@ describe("GitLab forge errors", () => {
     }),
   )
 
-  it.effect("a GraphQL error or a server error is FORGE_ERROR", () =>
+  it.effect("a GraphQL error is FORGE_ERROR with GitLab's message, and so is a server error", () =>
     Effect.gen(function* () {
+      // A field error nulls the field and adds an `errors` entry; glab then exits 1 and prints the message.
+      const message = "Merge status is unavailable"
       const { error: graphqlError } = yield* errorOf([
-        http("200 OK", { errors: [{ message: "Field 'x' doesn't exist" }] }, 1),
+        {
+          ...http("200 OK", { ...mrData({ detailedMergeStatus: null }), errors: [{ message }] }, 1),
+          stderr: `glab: ${message}\n`,
+        },
       ])
       const { error: serverError } = yield* errorOf([http("502 Bad Gateway", { message: "bad gateway" }, 1)])
       expect([graphqlError.code, serverError.code]).toEqual(["FORGE_ERROR", "FORGE_ERROR"])
+      expect(graphqlError.message).toContain(message)
     }),
   )
 })

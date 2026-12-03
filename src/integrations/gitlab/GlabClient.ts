@@ -69,7 +69,7 @@ const MergeRequest = Schema.Struct({
   draft: Schema.Boolean,
   detailedMergeStatus: Schema.String,
   conflicts: Schema.Boolean,
-  diffHeadSha: Schema.String,
+  diffHeadSha: Schema.NullOr(Schema.String),
   approved: Schema.Boolean,
   approvalsLeft: Schema.NullOr(Schema.Int),
   approvedBy: Schema.Struct({ nodes: Schema.Array(Schema.Struct({ username: Schema.String })) }),
@@ -152,7 +152,8 @@ interface MergeRequestRead {
   readonly username: string
   readonly projectHasPipelines: boolean
   /** `notes` oldest first. */
-  readonly mergeRequest: Omit<MergeRequestData, "pipelines" | "notes" | "discussions"> & {
+  readonly mergeRequest: Omit<MergeRequestData, "diffHeadSha" | "pipelines" | "notes" | "discussions"> & {
+    readonly diffHeadSha: string
     readonly pipelines: ReadonlyArray<GlabCandidate>
     readonly notes: ReadonlyArray<typeof Note.Type>
     readonly discussions: ReadonlyArray<typeof Discussion.Type>
@@ -269,6 +270,12 @@ export const glabClientLayer: Layer.Layer<GlabClient, never, ChildProcessSpawner
           }
           const mr = data.project?.mergeRequest
           if (mr === null || mr === undefined) return yield* notFound(project, iid)
+          const head = mr.diffHeadSha
+          if (head === null) {
+            return yield* failed(
+              `GitLab has no head commit for ${project}!${iid}; its source branch or source project may be gone.`,
+            )
+          }
 
           const notePages = [mr.notes.nodes]
           if (notesAfter !== undefined) {
@@ -318,6 +325,7 @@ export const glabClientLayer: Layer.Layer<GlabClient, never, ChildProcessSpawner
             projectHasPipelines: (data.project?.pipelines.nodes.length ?? 0) > 0,
             mergeRequest: {
               ...mr,
+              diffHeadSha: head,
               pipelines: mr.pipelines?.nodes ?? [],
               notes: notePages.toReversed().flat(),
               discussions: discussionPages.flat(),
