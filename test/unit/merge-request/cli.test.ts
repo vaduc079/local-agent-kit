@@ -168,6 +168,16 @@ describe("lak mr", () => {
       ],
     },
     {
+      name: "a cursor with an invalid verdict and both legacy flags",
+      args: [
+        "mr",
+        "watch",
+        URL,
+        "--since",
+        `v1.${b64({ head: "a", pipeline: null, verdict: "INVALID", conflicts: false, mergeable: false, notes_through: null })}`,
+      ],
+    },
+    {
       name: "a cursor with a bad note time",
       args: [
         "mr",
