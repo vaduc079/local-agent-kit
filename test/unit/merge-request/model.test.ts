@@ -13,9 +13,15 @@ const wake = (status: string) => ({
   hints: [],
 })
 
-const legacyCursor = (status: string, flags = { conflicts: false, mergeable: false }) =>
+const cursorWith = (status: string) =>
   `v1.${Buffer.from(
-    JSON.stringify({ head: "a1b2c3d4e5f6", pipeline: { id: 7, status }, ...flags, notes_through: null }),
+    JSON.stringify({
+      head: "a1b2c3d4e5f6",
+      pipeline: { id: 7, status, finished_at: null },
+      verdict: "WAITING",
+      draft: false,
+      notes_through: null,
+    }),
   ).toString("base64url")}`
 
 describe("WatchOutput", () => {
@@ -69,7 +75,7 @@ describe("WatchOutput", () => {
 
 describe("Cursor", () => {
   it.effect("rejects a baseline whose pipeline status is not final", () =>
-    Effect.flip(Schema.decodeEffect(Cursor)(legacyCursor("running"))),
+    Effect.flip(Schema.decodeEffect(Cursor)(cursorWith("running"))),
   )
 })
 
@@ -99,36 +105,6 @@ describe("Cursor", () => {
       expect(yield* Schema.decodeUnknownEffect(Cursor)(wire)).toEqual(baseline)
       const emitted = JSON.parse(Buffer.from(wire.slice(3), "base64url").toString())
       expect(emitted).toHaveProperty("verdict", "PIPELINE_FAILED")
-      expect(emitted).not.toHaveProperty("conflicts")
-      expect(emitted).not.toHaveProperty("mergeable")
-    }),
-  )
-
-  it.effect.each([
-    { conflicts: true, mergeable: true, verdict: "CONFLICTS" },
-    { conflicts: false, mergeable: true, verdict: "READY" },
-    { conflicts: false, mergeable: false, verdict: "WAITING" },
-  ])("decodes a cursor from before the verdict, conflicts $conflicts mergeable $mergeable, as $verdict", (flags) =>
-    Effect.gen(function* () {
-      const { verdict, ...old } = flags
-      const decoded = yield* Schema.decodeUnknownEffect(Cursor)(legacyCursor("failed", old))
-      expect(decoded).toEqual({
-        head: "a1b2c3d4e5f6",
-        pipeline: { id: 7, status: "failed", finished_at: null },
-        verdict,
-        draft: false,
-        notes_through: null,
-      })
-    }),
-  )
-
-  it.effect("decodes a cursor from before draft was kept as not draft, and re-encodes it with draft", () =>
-    Effect.gen(function* () {
-      const old = { head: "a1b2c3d4e5f6", pipeline: null, verdict: "NOT_MERGEABLE", notes_through: null }
-      const decoded = yield* Schema.decodeEffect(Cursor)(`v1.${Buffer.from(JSON.stringify(old)).toString("base64url")}`)
-      expect(decoded).toEqual({ ...old, draft: false })
-      const wire = yield* Schema.encodeEffect(Cursor)(decoded)
-      expect(JSON.parse(Buffer.from(wire.slice(3), "base64url").toString())).toEqual({ ...old, draft: false })
     }),
   )
 })

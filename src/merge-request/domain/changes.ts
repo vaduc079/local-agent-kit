@@ -35,7 +35,7 @@ const advance = (through: Baseline["notes_through"], notes: ReadonlyArray<Note>)
   }, through)
 
 // A retry of the same pipeline can finish in the same status between two reads; only its finish time tells.
-// Without both times (an old cursor, or a finish GitLab gave no time), the same id and status is the same result,
+// Without both times (GitLab gave a finish no time), the same id and status is the same result,
 // and a known time later fills in the missing one, so the next retry is news.
 const isNewFinish = (reported: Baseline["pipeline"], pipeline: NonNullable<MrSnapshot["pipeline"]>): boolean => {
   if (reported === null || reported.id !== pipeline.id || reported.status !== pipeline.status) return true

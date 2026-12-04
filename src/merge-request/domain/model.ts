@@ -120,42 +120,16 @@ const Baseline = Schema.Struct({
   pipeline: Schema.NullOr(
     Schema.Struct({
       id: Schema.Int,
-      // Null only in cursors from before a running pipeline stopped clearing the reported status.
-      status: Schema.NullOr(FinalStatus),
-      finished_at: Schema.NullOr(Timestamp).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+      status: FinalStatus,
+      finished_at: Schema.NullOr(Timestamp),
     }),
   ),
   verdict: Verdict,
-  // Missing only in cursors from before draft was kept: at most one extra wake, on a draft merge request.
-  draft: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  draft: Schema.Boolean,
   /** The newest note time seen, and the ids of the notes at that time. */
   notes_through: Schema.NullOr(Schema.Struct({ at: Timestamp, ids: Schema.Array(Schema.String) })),
 })
 export type Baseline = typeof Baseline.Type
-
-// Cursors from before the verdict was kept hold `conflicts` and `mergeable` instead.
-const { verdict: _verdict, draft: _draft, ...sharedFields } = Baseline.fields
-const LegacyBaseline = Schema.Struct({
-  ...sharedFields,
-  verdict: Schema.optionalKey(Schema.Never),
-  draft: Schema.optionalKey(Schema.Never),
-  conflicts: Schema.Boolean,
-  mergeable: Schema.Boolean,
-})
-const WireFields = Schema.Union([Baseline, LegacyBaseline])
-const WireBaseline = WireFields.pipe(
-  Schema.decodeTo(
-    Schema.toType(Baseline),
-    SchemaTransformation.transform({
-      decode: (wire: typeof WireFields.Type): Baseline => {
-        if (!("conflicts" in wire)) return wire
-        const { conflicts, mergeable, ...rest } = wire
-        return { ...rest, draft: false, verdict: conflicts ? "CONFLICTS" : mergeable ? "READY" : "WAITING" }
-      },
-      encode: (baseline: Baseline): typeof WireFields.Type => baseline,
-    }),
-  ),
-)
 
 /** The wire cursor: `v1.<base64url JSON of the baseline>`. Callers treat it as opaque. */
 export const Cursor = Schema.String.check(
@@ -166,7 +140,7 @@ export const Cursor = Schema.String.check(
       Schema.StringFromBase64Url,
       SchemaTransformation.transform({ decode: (s: string) => s.slice(3), encode: (s: string) => `v1.${s}` }),
     ),
-    Schema.decodeTo(Schema.fromJsonString(WireBaseline)),
+    Schema.decodeTo(Schema.fromJsonString(Baseline)),
   )
   .annotate({ description: "A `since` value that `lak mr inspect` or `lak mr watch` printed." })
 

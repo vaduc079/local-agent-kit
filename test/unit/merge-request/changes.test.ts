@@ -1,7 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Schema } from "effect"
 import { baselineOf, detectChanges } from "../../../src/merge-request/domain/changes.js"
-import { type Baseline, type Change, Cursor, type MrSnapshot } from "../../../src/merge-request/domain/model.js"
+import type { Baseline, Change, MrSnapshot } from "../../../src/merge-request/domain/model.js"
 
 const URL = "https://gitlab.com/group/project/-/merge_requests/42"
 
@@ -78,10 +77,6 @@ const failedAt = (finished_at: string | null, id = 10): MrSnapshot => ({
   ...BASE,
   pipeline: { ...BASE.pipeline!, id, status: "failed", finished_at },
 })
-const legacyCursor = (status: string | null): Baseline =>
-  Schema.decodeUnknownSync(Cursor)(
-    `v1.${Buffer.from(JSON.stringify({ ...baselineOf(BASE), pipeline: { id: 10, status } })).toString("base64url")}`,
-  )
 
 describe("detectChanges", () => {
   it("reports nothing against the baseline of the same read, as a watch from inspect's cursor starts", () => {
@@ -162,18 +157,6 @@ describe("detectChanges", () => {
       name: "a new pipeline on the same head is news at the same time",
       from: baselineOf(failedAt(T1)),
       reads: [failedAt(T1, 11)],
-      kinds: [[F]],
-    },
-    {
-      name: "a cursor from before finish times takes the next time silently, then reports a later one",
-      from: legacyCursor("failed"),
-      reads: [failedAt(T1), failedAt(T2)],
-      kinds: [[], [F]],
-    },
-    {
-      name: "a cursor with a null legacy status reports the next finish",
-      from: legacyCursor(null),
-      reads: [failedAt(T1)],
       kinds: [[F]],
     },
   ])("$name", ({ from, reads, kinds, kept }) => {
