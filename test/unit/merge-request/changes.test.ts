@@ -148,6 +148,12 @@ describe("detectChanges", () => {
       kinds: [[], [F]],
     },
     {
+      name: "a baseline finish without its time takes the next time silently, then reports a later one",
+      from: baselineOf(failedAt(null)),
+      reads: [failedAt(T1), failedAt(T2)],
+      kinds: [[], [F]],
+    },
+    {
       name: "an older finish time does not rewind the reported one",
       from: baselineOf(failedAt(T2)),
       reads: [failedAt(T1), failedAt(T2)],
