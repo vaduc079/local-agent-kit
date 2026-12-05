@@ -42,21 +42,21 @@ export type NewInput = typeof NewInput.Type
 export const NewOutput = Schema.Struct({ id: AgentId, runtime: RuntimeInfo, since: CanonicalTimestamp, hints: Hints })
 export type NewOutput = typeof NewOutput.Type
 
-export const SendInput = Schema.Struct({ id: AgentId, message: NonEmpty })
-export type SendInput = typeof SendInput.Type
-export const SendOutput = Schema.Struct({ id: AgentId, since: CanonicalTimestamp, hints: Hints })
-export type SendOutput = typeof SendOutput.Type
-
-export const TypeInput = Schema.Struct({
+export const SendInput = Schema.Struct({
   id: AgentId,
   text: NonEmpty.annotate({
     description:
-      "Typed as is; Enter is not pressed. A carriage return (\\r) presses Enter, except in text with a newline: that text is pasted, so type the \\r on its own.",
+      "Without submit, typed as is: a carriage return (\\r) presses Enter, except in text with a newline: that text is pasted, so type the \\r on its own.",
   }),
+  submit: Schema.Boolean.annotate({
+    description:
+      "Paste the text and press Enter as one input, to send a message. Refused while the agent is blocked at a prompt or after its CLI has quit. Defaults to false: the text is typed with no Enter and no state check, such as an answer to a prompt.",
+    default: false,
+  }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
 })
-export type TypeInput = typeof TypeInput.Type
-export const TypeOutput = Schema.Struct({ id: AgentId, since: CanonicalTimestamp, hints: Hints })
-export type TypeOutput = typeof TypeOutput.Type
+export type SendInput = typeof SendInput.Type
+export const SendOutput = Schema.Struct({ id: AgentId, since: CanonicalTimestamp, hints: Hints })
+export type SendOutput = typeof SendOutput.Type
 
 export const InspectInput = Schema.Struct({ id: AgentId })
 export type InspectInput = typeof InspectInput.Type

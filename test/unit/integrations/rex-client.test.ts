@@ -188,15 +188,19 @@ describe("RexClient commands", () => {
     }),
   )
 
-  it.live("sendKey and blockClose name their target", () =>
+  it.live("submitText sends the text as is on stdin, with --submit, and lets rex paste it", () =>
     Effect.gen(function* () {
-      const { calls } = yield* withRex([{}], (rex) =>
-        Effect.andThen(rex.sendKey("session:S", "block:B", "enter"), rex.blockClose("block:B")),
-      )
-      expect(calls.map((c) => c.argv)).toEqual([
-        [AUTOSTART, "send-key", "-s", "session:S", "-b", "block:B", "enter"],
-        [AUTOSTART, "block", "close", "-s", "block:B", "--", "block:B"],
+      const { calls } = yield* withRex([{}], (rex) => rex.submitText("session:S", "block:B", "-n one\ntwo"))
+      expect(calls).toEqual([
+        { argv: [AUTOSTART, "send", "--submit", "-s", "session:S", "-b", "block:B"], stdin: "-n one\ntwo" },
       ])
+    }),
+  )
+
+  it.live("blockClose names its target", () =>
+    Effect.gen(function* () {
+      const { calls } = yield* withRex([{}], (rex) => rex.blockClose("block:B"))
+      expect(calls.map((c) => c.argv)).toEqual([[AUTOSTART, "block", "close", "-s", "block:B", "--", "block:B"]])
     }),
   )
 
@@ -220,9 +224,7 @@ describe("RexClient exit codes", () => {
     { exit: 1, kind: "failed" },
   ] as const)("exit $exit is $kind", ({ exit, kind }) =>
     Effect.gen(function* () {
-      const { result } = yield* withRex([{ exit, stderr: "boom\n" }], (rex) =>
-        Effect.flip(rex.sendKey("session:S", "block:B", "enter")),
-      )
+      const { result } = yield* withRex([{ exit, stderr: "boom\n" }], (rex) => Effect.flip(rex.blockClose("block:B")))
       expect({ kind: result.kind, message: result.message }).toEqual({ kind, message: `rex exited ${exit}: boom` })
     }),
   )

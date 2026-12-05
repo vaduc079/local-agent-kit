@@ -23,7 +23,7 @@ export interface RuntimeScript {
   readonly read?: ReadonlyArray<Step<RexRead>>
   readonly watch?: ReadonlyArray<WatchScript>
   readonly typeText?: ReadonlyArray<Step<void>>
-  readonly pressEnter?: ReadonlyArray<Step<void>>
+  readonly submitText?: ReadonlyArray<Step<void>>
   readonly close?: ReadonlyArray<Step<Gone | undefined>>
 }
 
@@ -67,7 +67,7 @@ export const makeFakeRuntime = (script: RuntimeScript) => {
     launch: (input) => step("launch", script.launch, [input]),
     read: (at) => step("read", script.read, [at]),
     typeText: (at, text) => step("typeText", script.typeText, [at, text]),
-    pressEnter: (at) => step("pressEnter", script.pressEnter, [at]),
+    submitText: (at, text) => step("submitText", script.submitText, [at, text]),
     close: (id) => step("close", script.close, [id]),
     watch: (at) =>
       Stream.suspend(() => {

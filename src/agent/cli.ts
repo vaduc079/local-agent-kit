@@ -5,7 +5,7 @@ import type { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import { CliFailure, TimedOut, writeLine } from "../shared/cli.js"
 import { Agents } from "./Agents.js"
 import { type AgentError, agentError } from "./domain/errors.js"
-import { CloseInput, InspectInput, NewInput, SendInput, TypeInput, WaitInput } from "./domain/model.js"
+import { CloseInput, InspectInput, NewInput, SendInput, WaitInput } from "./domain/model.js"
 import type { NextStep } from "./domain/next-steps.js"
 import type { Runtime } from "./Runtime.js"
 import { wait } from "./wait.js"
@@ -20,9 +20,11 @@ const renderCliStep = (step: NextStep): ReadonlyArray<string> => {
   const command =
     step.verb === "wait"
       ? `lak agent wait ${step.id}${step.since == null ? "" : ` --since ${step.since}`}`
-      : step.verb === "send" || step.verb === "type"
-        ? `lak agent ${step.verb} ${step.id} -- <text>`
-        : `lak agent ${step.verb} ${step.id}`
+      : step.verb === "send"
+        ? `lak agent send ${step.id} -- <text>`
+        : step.verb === "submit"
+          ? `lak agent send ${step.id} --submit -- <text>`
+          : `lak agent ${step.verb} ${step.id}`
   return [step.text, command]
 }
 
@@ -84,43 +86,30 @@ export const agentCommand = (detected: DetectedServices) => {
     "send",
     {
       id: idArg,
+      submit: Flag.Boolean("submit").pipe(
+        Flag.withDescription(
+          "Paste the text and press Enter as one input, to send a message. Refused while the agent is blocked at a prompt or has quit.",
+        ),
+        Flag.withDefault(false),
+      ),
       text: Argument.String("text").pipe(
         Argument.withDescription(
-          "The message; put it after `--`. Without it, stdin is read to EOF and one trailing newline is dropped.",
+          "Put it after `--`. Without it, stdin is read to EOF and one trailing newline is dropped. Without --submit, a carriage return (\\r) presses Enter, except in text with a newline: that text is pasted, so type the \\r on its own.",
         ),
         Argument.optional,
       ),
     },
-    ({ id, text }) =>
+    ({ id, submit, text }) =>
       onRuntime(() =>
         Effect.gen(function* () {
-          const message = Option.isSome(text) ? text.value : yield* readStdin
-          const input = yield* decode(SendInput, { id, message })
+          const body = Option.isSome(text) ? text.value : yield* readStdin
+          const input = yield* decode(SendInput, { id, text: body, submit })
           yield* printOutput(yield* (yield* Agents).send(input))
-        }),
-      ),
-  ).pipe(Command.withDescription("Type a message into an agent's prompt and press Enter."))
-
-  const typeCommand = Command.make(
-    "type",
-    {
-      id: idArg,
-      text: Argument.String("text").pipe(
-        Argument.withDescription(
-          "The text; put it after `--`. A carriage return (\\r) presses Enter, except in text with a newline: that text is pasted, so type the \\r on its own.",
-        ),
-      ),
-    },
-    ({ id, text }) =>
-      onRuntime(() =>
-        Effect.gen(function* () {
-          const input = yield* decode(TypeInput, { id, text })
-          yield* printOutput(yield* (yield* Agents).type(input))
         }),
       ),
   ).pipe(
     Command.withDescription(
-      "Type text into an agent's terminal as is, such as an answer to its prompt. Never presses Enter or checks its state.",
+      "Type text into an agent's terminal, such as an answer to its prompt. With --submit, send it as a message.",
     ),
   )
 
@@ -171,6 +160,6 @@ export const agentCommand = (detected: DetectedServices) => {
 
   return Command.make("agent").pipe(
     Command.withDescription("Start, message, wait on, inspect and close CLI agents."),
-    Command.withSubcommands([newCommand, sendCommand, typeCommand, waitCommand, inspectCommand, closeCommand]),
+    Command.withSubcommands([newCommand, sendCommand, waitCommand, inspectCommand, closeCommand]),
   )
 }

@@ -152,7 +152,10 @@ describe.skipIf(!ENABLED)("harness checks (live Rex, real CLIs)", () => {
     it(
       "submits a multi-line send as one message",
       async () => {
-        const sent = lak(["agent", "send", id], "The code word is zebra.\nReply with only the code word, in uppercase.")
+        const sent = lak(
+          ["agent", "send", id, "--submit"],
+          "The code word is zebra.\nReply with only the code word, in uppercase.",
+        )
         expect(sent.code).toBe(0)
         await turnEndsOnce(harness, id, sent.out["since"] as string)
         expect(screen(id)).toContain("ZEBRA")
@@ -167,6 +170,7 @@ describe.skipIf(!ENABLED)("harness checks (live Rex, real CLIs)", () => {
           "agent",
           "send",
           id,
+          "--submit",
           "--",
           "--version? No: what is 3 + 4? Reply with only the uppercase word.",
         ])
@@ -184,6 +188,7 @@ describe.skipIf(!ENABLED)("harness checks (live Rex, real CLIs)", () => {
           "agent",
           "send",
           id,
+          "--submit",
           "--",
           "Write the English words for every number from 1 to 1000, one per line. No tools.",
         ])
@@ -200,8 +205,8 @@ describe.skipIf(!ENABLED)("harness checks (live Rex, real CLIs)", () => {
 
     it("wakes exited with the exit code when the CLI quits, then closed after close", async () => {
       const since = lak(["agent", "inspect", id]).out["state_at"] as string
-      // The quit command goes in like any message: `send` types it and presses Enter.
-      expect(lak(["agent", "send", id, "--", quit]).code).toBe(0)
+      // The quit command goes in like any message: `send --submit` pastes it and presses Enter.
+      expect(lak(["agent", "send", id, "--submit", "--", quit]).code).toBe(0)
       const exited = await startWait(id, since, "1m")
       expect(exited.out).toMatchObject({ status: "woke", reason: "exited", state: "exited" })
       expect(typeof exited.out["exit_code"]).toBe("number")

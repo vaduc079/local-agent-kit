@@ -26,7 +26,7 @@ export const makeFakeRexClient = (impl: Partial<RexClientShape>) => {
     windowNew: effect("windowNew", impl.windowNew),
     muteWindow: effect("muteWindow", impl.muteWindow),
     sendText: effect("sendText", impl.sendText),
-    sendKey: effect("sendKey", impl.sendKey),
+    submitText: effect("submitText", impl.submitText),
     blockClose: effect("blockClose", impl.blockClose),
     readState: effect("readState", impl.readState),
     watchBlock: (...args) =>

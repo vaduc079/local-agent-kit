@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { nextSteps, type ErrorOutcome, type Outcome } from "../../src/agent/domain/next-steps.js"
+import { nextSteps, type ErrorOutcome, type Outcome, type Verb } from "../../src/agent/domain/next-steps.js"
 import type { WaitReason } from "../../src/agent/domain/model.js"
 
 const id = "block:1"
@@ -7,7 +7,7 @@ const T = "2026-11-28T01:15:02.120000Z"
 const T2 = "2026-11-28T01:20:00.000000Z"
 
 /** Step kinds and cursors only; wording is covered by the snapshot test. */
-const run = (verb: "wait" | "send" | "type" | "close" | "inspect", since?: string | null) =>
+const run = (verb: Verb, since?: string | null) =>
   since === undefined ? { _tag: "Run", verb, id } : { _tag: "Run", verb, id, since }
 const say = { _tag: "Say" } as const
 const shape = (o: Outcome) => nextSteps(o).map(({ text: _text, ...rest }) => rest)
@@ -19,7 +19,7 @@ const woke = (reason: WaitReason, extra: object = {}): Outcome => ({
 })
 const err = (error: ErrorOutcome): Outcome => ({ _tag: "Error", error })
 
-const finished = [say, run("send"), run("close")]
+const finished = [say, run("submit"), run("close")]
 
 /** Each hint as the caller reads it: Say → text; Run → text, then a placeholder for the command. */
 const render = (o: Outcome) =>
@@ -35,7 +35,7 @@ describe("blocked hint grammar", () => {
     ["auth", "a prompt (auth),"],
   ] as const)("kind %s reads %s", (kind, phrase) => {
     const [said] = render(woke("blocked", { kind }))
-    expect(said).toContain(`blocked at ${phrase} so send is refused`)
+    expect(said).toContain(`blocked at ${phrase} so submitting a message is refused`)
   })
 })
 
@@ -47,25 +47,25 @@ describe("outcome table", () => {
   it("wait woke error", () => expect(shape(woke("error"))).toEqual(finished))
   it("wait woke aborted", () => expect(shape(woke("aborted"))).toEqual(finished))
 
-  it("wait woke blocked → type, then wait from the blocked record's state_at (the blocked cursor)", () => {
-    expect(shape(woke("blocked", { kind: "permission" }))).toEqual([run("type"), run("wait", T2)])
+  it("wait woke blocked → send, then wait from the blocked record's state_at (the blocked cursor)", () => {
+    expect(shape(woke("blocked", { kind: "permission" }))).toEqual([run("send"), run("wait", T2)])
   })
   it("wait woke blocked with a null state_at → wait with a null since", () => {
-    expect(shape(woke("blocked", { kind: "question", state_at: null }))).toEqual([run("type"), run("wait", null)])
+    expect(shape(woke("blocked", { kind: "question", state_at: null }))).toEqual([run("send"), run("wait", null)])
   })
   it("inspect of blocked → same, from its state_at", () => {
     expect(shape({ _tag: "Inspect", id, state: "blocked", state_at: T2, kind: "auth", readAt: T })).toEqual([
-      run("type"),
+      run("send"),
       run("wait", T2),
     ])
   })
   it("error BLOCKED → same, from the blocked record's state_at", () => {
     expect(shape(err({ code: "BLOCKED", id, kind: "permission", state_at: T2 }))).toEqual([
-      run("type"),
+      run("send"),
       run("wait", T2),
     ])
     expect(shape(err({ code: "BLOCKED", id, kind: "permission", state_at: null }))).toEqual([
-      run("type"),
+      run("send"),
       run("wait", null),
     ])
   })
@@ -145,7 +145,7 @@ describe("outcome table", () => {
           "hints": [
             "You can check its output.",
             "To send a follow-up, you can run:",
-            "<run send id>",
+            "<run submit id>",
             "To close it, you can run:",
             "<run close id>",
           ],
@@ -155,7 +155,7 @@ describe("outcome table", () => {
           "hints": [
             "You can check its output.",
             "To send a follow-up, you can run:",
-            "<run send id>",
+            "<run submit id>",
             "To close it, you can run:",
             "<run close id>",
           ],
@@ -165,7 +165,7 @@ describe("outcome table", () => {
           "hints": [
             "You can check its output.",
             "To send a follow-up, you can run:",
-            "<run send id>",
+            "<run submit id>",
             "To close it, you can run:",
             "<run close id>",
           ],
@@ -173,8 +173,8 @@ describe("outcome table", () => {
         },
         {
           "hints": [
-            "It is blocked at a prompt (permission), so send is refused. Read the prompt in its terminal and answer it:",
-            "<run type id>",
+            "It is blocked at a prompt (permission), so submitting a message is refused. Read the prompt in its terminal and type the answer:",
+            "<run send id>",
             "To wait until it moves on, you can run:",
             "<run wait id since=T>",
           ],
@@ -182,8 +182,8 @@ describe("outcome table", () => {
         },
         {
           "hints": [
-            "It is blocked at a prompt, so send is refused. Read the prompt in its terminal and answer it:",
-            "<run type id>",
+            "It is blocked at a prompt, so submitting a message is refused. Read the prompt in its terminal and type the answer:",
+            "<run send id>",
             "To wait until it moves on, you can run:",
             "<run wait id since=T>",
           ],
@@ -227,7 +227,7 @@ describe("outcome table", () => {
           "hints": [
             "You can check its output.",
             "To send a follow-up, you can run:",
-            "<run send id>",
+            "<run submit id>",
             "To close it, you can run:",
             "<run close id>",
           ],
@@ -242,7 +242,7 @@ describe("outcome table", () => {
         },
         {
           "hints": [
-            "The text may be sitting unsent in its composer. You may want to look at its terminal before retrying.",
+            "The message may or may not have reached it. You may want to look at its terminal before retrying.",
             "To check its state, you can run:",
             "<run inspect id>",
           ],

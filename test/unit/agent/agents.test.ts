@@ -115,119 +115,113 @@ describe("new", () => {
 })
 
 describe("send", () => {
-  it.effect("types, re-reads, presses Enter, and returns the clock read after the state check, before typing", () =>
-    withAgents(
-      { locate: [AT], read: [WORKING, WORKING], typeText: [undefined], pressEnter: [undefined] },
-      (agents) => agents.send({ id: "block:B", message: "-n hi" }),
-      ["read", "typeText"],
-    ).pipe(
-      Effect.map(({ result, calls }) => {
-        expect(calls).toEqual([
-          { method: "locate", args: ["block:B"] },
-          { method: "read", args: [AT] },
-          { method: "typeText", args: [AT, "-n hi"] },
-          { method: "read", args: [AT] },
-          { method: "pressEnter", args: [AT] },
-        ])
-        expect(result).toMatchObject({ id: "block:B", since: AFTER_FIRST_READ })
-        expect(result.next).toMatchObject([{ _tag: "Run", verb: "wait", id: "block:B", since: AFTER_FIRST_READ }])
-      }),
-    ),
-  )
-
-  describe("refuses before typing", () => {
-    it.effect.each([
-      { name: "locate gone", script: { locate: [GONE] }, code: "NOT_FOUND" },
-      { name: "read gone", script: { locate: [AT], read: [GONE] }, code: "NOT_FOUND" },
-      {
-        name: "read exits 3 after locate",
-        script: { locate: [AT], read: [agentError({ code: "NOT_FOUND" }, "rex exit 3")] },
-        code: "NOT_FOUND",
-      },
-    ] as const)("$name → $code", ({ script, code }) =>
-      withAgents(script, (agents) => Effect.flip(agents.send({ id: "block:B", message: "hi" }))).pipe(
-        Effect.map(({ result, methods }) => {
-          expect(result.code).toBe(code)
-          expect(methods).not.toContain("typeText")
-          expect(methods).not.toContain("pressEnter")
-        }),
-      ),
-    )
-
-    it.effect("blocked → BLOCKED, pointing to type, then a wait from the blocked record's time", () =>
-      withAgents({ locate: [AT], read: [BLOCKED] }, (agents) =>
-        Effect.flip(agents.send({ id: "block:B", message: "hi" })),
+  describe("without submit", () => {
+    it.effect("types the text as is, with no state check, and returns the clock read before typing", () =>
+      withAgents(
+        { locate: [AT], typeText: [undefined] },
+        (agents) => agents.send({ id: "block:B", text: "1", submit: false }),
+        ["typeText"],
       ).pipe(
-        Effect.map(({ result, methods }) => {
-          expect(result.code).toBe("BLOCKED")
-          expect(result.next).toMatchObject([
-            { _tag: "Run", verb: "type", id: "block:B" },
-            { _tag: "Run", verb: "wait", id: "block:B", since: EARLIER },
+        Effect.map(({ result, calls }) => {
+          expect(calls).toEqual([
+            { method: "locate", args: ["block:B"] },
+            { method: "typeText", args: [AT, "1"] },
           ])
-          expect(methods).not.toContain("typeText")
-          expect(methods).not.toContain("pressEnter")
+          expect(result).toMatchObject({ id: "block:B", since: NOW })
+          expect(result.next).toMatchObject([{ _tag: "Run", verb: "wait", id: "block:B", since: NOW }])
         }),
       ),
     )
 
-    it.effect("exited → NOT_LIVE, pointing to close", () =>
-      withAgents({ locate: [AT], read: [EXITED] }, (agents) =>
-        Effect.flip(agents.send({ id: "block:B", message: "hi" })),
+    it.effect("locate gone → NOT_FOUND, without typing", () =>
+      withAgents({ locate: [GONE] }, (agents) =>
+        Effect.flip(agents.send({ id: "block:B", text: "1", submit: false })),
       ).pipe(
         Effect.map(({ result, methods }) => {
-          expect(result.code).toBe("NOT_LIVE")
-          expect(result.next).toMatchObject([{ _tag: "Run", verb: "close", id: "block:B" }])
-          expect(methods).not.toContain("typeText")
-          expect(methods).not.toContain("pressEnter")
+          expect(result.code).toBe("NOT_FOUND")
+          expect(methods).toEqual(["locate"])
         }),
       ),
     )
   })
 
-  describe("SEND_UNCERTAIN after typing, with no Enter", () => {
-    it.effect("failed typing", () =>
-      withAgents({ locate: [AT], read: [IDLE], typeText: [runtimeError] }, (agents) =>
-        Effect.flip(agents.send({ id: "block:B", message: "hi" })),
+  describe("with submit", () => {
+    it.effect("checks the state, submits once, and returns the clock read after the state check", () =>
+      withAgents(
+        { locate: [AT], read: [WORKING], submitText: [undefined] },
+        (agents) => agents.send({ id: "block:B", text: "-n hi", submit: true }),
+        ["read"],
       ).pipe(
-        Effect.map(({ result, methods }) => {
+        Effect.map(({ result, calls }) => {
+          expect(calls).toEqual([
+            { method: "locate", args: ["block:B"] },
+            { method: "read", args: [AT] },
+            { method: "submitText", args: [AT, "-n hi"] },
+          ])
+          expect(result).toMatchObject({ id: "block:B", since: AFTER_FIRST_READ })
+          expect(result.next).toMatchObject([{ _tag: "Run", verb: "wait", id: "block:B", since: AFTER_FIRST_READ }])
+        }),
+      ),
+    )
+
+    describe("refuses before submitting", () => {
+      it.effect.each([
+        { name: "locate gone", script: { locate: [GONE] }, code: "NOT_FOUND" },
+        { name: "read gone", script: { locate: [AT], read: [GONE] }, code: "NOT_FOUND" },
+        {
+          name: "read exits 3 after locate",
+          script: { locate: [AT], read: [agentError({ code: "NOT_FOUND" }, "rex exit 3")] },
+          code: "NOT_FOUND",
+        },
+      ] as const)("$name → $code", ({ script, code }) =>
+        withAgents(script, (agents) => Effect.flip(agents.send({ id: "block:B", text: "hi", submit: true }))).pipe(
+          Effect.map(({ result, methods }) => {
+            expect(result.code).toBe(code)
+            expect(methods).not.toContain("submitText")
+          }),
+        ),
+      )
+
+      it.effect("blocked → BLOCKED, pointing to send without submit, then a wait from the blocked record's time", () =>
+        withAgents({ locate: [AT], read: [BLOCKED] }, (agents) =>
+          Effect.flip(agents.send({ id: "block:B", text: "hi", submit: true })),
+        ).pipe(
+          Effect.map(({ result, methods }) => {
+            expect(result.code).toBe("BLOCKED")
+            expect(result.next).toMatchObject([
+              { _tag: "Run", verb: "send", id: "block:B" },
+              { _tag: "Run", verb: "wait", id: "block:B", since: EARLIER },
+            ])
+            expect(methods).not.toContain("submitText")
+          }),
+        ),
+      )
+
+      it.effect("exited → NOT_LIVE, pointing to close", () =>
+        withAgents({ locate: [AT], read: [EXITED] }, (agents) =>
+          Effect.flip(agents.send({ id: "block:B", text: "hi", submit: true })),
+        ).pipe(
+          Effect.map(({ result, methods }) => {
+            expect(result.code).toBe("NOT_LIVE")
+            expect(result.next).toMatchObject([{ _tag: "Run", verb: "close", id: "block:B" }])
+            expect(methods).not.toContain("submitText")
+          }),
+        ),
+      )
+    })
+
+    it.effect("a failed submit is SEND_UNCERTAIN, pointing to inspect", () =>
+      withAgents({ locate: [AT], read: [IDLE], submitText: [runtimeError] }, (agents) =>
+        Effect.flip(agents.send({ id: "block:B", text: "hi", submit: true })),
+      ).pipe(
+        Effect.map(({ result }) => {
           expect(result.code).toBe("SEND_UNCERTAIN")
+          expect(result.message).toContain("rex send failed")
           expect(result.next).toMatchObject([{ _tag: "Say" }, { _tag: "Run", verb: "inspect", id: "block:B" }])
-          expect(methods).not.toContain("pressEnter")
-        }),
-      ),
-    )
-
-    it.effect.each([
-      { name: "blocked", reread: BLOCKED },
-      { name: "exited", reread: EXITED },
-      { name: "gone", reread: GONE },
-      { name: "failed", reread: runtimeError },
-    ] as const)("re-read $name", ({ reread }) =>
-      withAgents({ locate: [AT], read: [IDLE, reread], typeText: [undefined] }, (agents) =>
-        Effect.flip(agents.send({ id: "block:B", message: "hi" })),
-      ).pipe(
-        Effect.map(({ result, methods }) => {
-          expect(result.code).toBe("SEND_UNCERTAIN")
-          expect(methods).not.toContain("pressEnter")
         }),
       ),
     )
   })
-
-  it.effect("a failed Enter is SEND_UNCERTAIN", () =>
-    withAgents({ locate: [AT], read: [IDLE], typeText: [undefined], pressEnter: [runtimeError] }, (agents) =>
-      Effect.flip(agents.send({ id: "block:B", message: "hi" })),
-    ).pipe(
-      Effect.map(({ result, methods }) => {
-        expect(result.code).toBe("SEND_UNCERTAIN")
-        expect(result.message).toContain("could not be confirmed")
-        expect(result.message).not.toContain("not submitted")
-        expect(result.message).toContain("rex send failed")
-        expect(result.next).toMatchObject([{ _tag: "Say" }, { _tag: "Run", verb: "inspect", id: "block:B" }])
-        expect(methods).toContain("pressEnter")
-      }),
-    ),
-  )
 })
 
 describe("inspect", () => {
@@ -244,7 +238,7 @@ describe("inspect", () => {
         })
         expect(result.next).toMatchObject([
           { _tag: "Say" },
-          { _tag: "Run", verb: "send", id: "block:B" },
+          { _tag: "Run", verb: "submit", id: "block:B" },
           { _tag: "Run", verb: "close", id: "block:B" },
         ])
       }),
@@ -260,12 +254,12 @@ describe("inspect", () => {
     ),
   )
 
-  it.effect("blocked: kind, type, and a wait from the blocked record's time", () =>
+  it.effect("blocked: kind, send, and a wait from the blocked record's time", () =>
     withAgents({ locate: [AT], read: [BLOCKED] }, (agents) => agents.inspect({ id: "block:B" })).pipe(
       Effect.map(({ result }) => {
         expect(result).toMatchObject({ state: "blocked", kind: "permission", state_at: EARLIER })
         expect(result.next).toMatchObject([
-          { _tag: "Run", verb: "type", id: "block:B" },
+          { _tag: "Run", verb: "send", id: "block:B" },
           { _tag: "Run", verb: "wait", id: "block:B", since: EARLIER },
         ])
       }),

@@ -12,8 +12,6 @@ import {
   NewOutput,
   SendInput,
   SendOutput,
-  TypeInput,
-  TypeOutput,
 } from "./domain/model.js"
 import type { NextStep } from "./domain/next-steps.js"
 
@@ -28,9 +26,9 @@ const command = (step: Extract<NextStep, { _tag: "Run" }>): string => {
     case "wait":
       return `lak agent wait ${step.id}${step.since == null ? "" : ` --since ${step.since}`}`
     case "send":
-      return `agent_send ${JSON.stringify({ id: step.id, message: "<text>" })}`
-    case "type":
-      return `agent_type ${JSON.stringify({ id: step.id, text: "<text>" })}`
+      return `agent_send ${JSON.stringify({ id: step.id, text: "<text>" })}`
+    case "submit":
+      return `agent_send ${JSON.stringify({ id: step.id, text: "<text>", submit: true })}`
     case "close":
     case "inspect":
       return `agent_${step.verb} ${JSON.stringify({ id: step.id })}`
@@ -81,17 +79,10 @@ const TOOLS = [
   ),
   tool(
     "agent_send",
-    "Type a message into an agent's prompt and press Enter. Refused while the agent is blocked, such as at a permission request; to answer that prompt, use agent_type instead. Refused after its CLI has exited. Only one party should type into an agent at a time. Returns since for the next wait.",
+    "Type text into an agent's terminal. With submit: true, send a message: the text is pasted and Enter pressed as one input, refused while the agent is blocked, such as at a permission request, or after its CLI has exited. Without submit, the text is typed as is with no Enter and no state check, such as an answer to its prompt, so it goes to whatever has focus: read its terminal first. Only one party should type into an agent at a time. Returns since for the next wait.",
     SendInput,
     SendOutput,
     (c, input) => c.agents.send(input),
-  ),
-  tool(
-    "agent_type",
-    "Type text into an agent's terminal as is, such as an answer to its prompt. Never presses Enter or checks its state, so the text goes to whatever has focus: read its terminal first. Returns since for the next wait.",
-    TypeInput,
-    TypeOutput,
-    (c, input) => c.agents.type(input),
   ),
   tool(
     "agent_inspect",

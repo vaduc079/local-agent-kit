@@ -26,7 +26,7 @@ describe("errors", () => {
     )
     expect(e.code).toBe("BLOCKED")
     expect(e.next).toMatchObject([
-      { _tag: "Run", verb: "type", id: "block:1" },
+      { _tag: "Run", verb: "send", id: "block:1" },
       { _tag: "Run", verb: "wait", id: "block:1", since: "2026-11-28T01:15:02.120000Z" },
     ])
     expect(e).not.toHaveProperty("hints")

@@ -30,7 +30,8 @@ export interface RexClientShape {
   ) => Effect.Effect<{ readonly window_id: string; readonly block_id: string }, RexError>
   readonly muteWindow: (session: string, window: string) => Effect.Effect<void, RexError>
   readonly sendText: (session: string, block: string, text: string) => Effect.Effect<void, RexError>
-  readonly sendKey: (session: string, block: string, key: string) => Effect.Effect<void, RexError>
+  /** Pastes the text and presses Enter as one input, so nothing can land between them. */
+  readonly submitText: (session: string, block: string, text: string) => Effect.Effect<void, RexError>
   readonly blockClose: (id: string) => Effect.Effect<void, RexError>
   readonly readState: (session: string, block: string) => Effect.Effect<ReadResult, RexError>
   /** `wait-agent.lua` lines. Exit 0 ends the stream; a failing exit or an undecodable line fails it. */
@@ -156,7 +157,8 @@ export const rexClientLayer: Layer.Layer<RexClient, never, ChildProcessSpawner> 
           body.includes("\n") ? `${PASTE_START}${body}${PASTE_END}` : body,
         ).pipe(Effect.asVoid),
 
-      sendKey: (session, block, key) => exec(["send-key", "-s", session, "-b", block, key]).pipe(Effect.asVoid),
+      submitText: (session, block, body) =>
+        exec(["send", "--submit", "-s", session, "-b", block], body).pipe(Effect.asVoid),
 
       blockClose: (id) => exec(["block", "close", "-s", id, "--", id]).pipe(Effect.asVoid),
 

@@ -106,7 +106,7 @@ describe("lak agent", () => {
           hints: [
             "You can check its output.",
             "To send a follow-up, you can run:",
-            "lak agent send block:B -- <text>",
+            "lak agent send block:B --submit -- <text>",
             "To close it, you can run:",
             "lak agent close block:B",
           ],
@@ -134,14 +134,14 @@ describe("lak agent", () => {
   it.effect.each([
     { name: "-- argument", args: ["--", "--help -x"], stdin: "" },
     { name: "stdin, without its trailing newline", args: [], stdin: "--help -x\n" },
-  ])("send types a dash-leading message from $name", ({ args, stdin }) =>
-    lak(["agent", "send", "block:B", ...args], {
-      script: { locate: [AT], read: [IDLE], typeText: [undefined], pressEnter: [undefined] },
+  ])("send --submit submits a dash-leading message from $name", ({ args, stdin }) =>
+    lak(["agent", "send", "block:B", "--submit", ...args], {
+      script: { locate: [AT], read: [IDLE], submitText: [undefined] },
       stdin,
     }).pipe(
       Effect.map(({ exit, stdout, calls }) => {
         expect(exit).toBe(0)
-        expect(calls.find((c) => c.method === "typeText")?.args).toEqual([AT, "--help -x"])
+        expect(calls.find((c) => c.method === "submitText")?.args).toEqual([AT, "--help -x"])
         expect(json(stdout)).toEqual({
           id: "block:B",
           since: NOW,
@@ -155,9 +155,9 @@ describe("lak agent", () => {
   )
 
   it.effect(
-    "type types a dash-leading answer into a blocked agent as is, without reading its state or pressing Enter",
+    "send without --submit types a dash-leading answer as is, without reading its state or pressing Enter",
     () =>
-      lak(["agent", "type", "block:B", "--", "-1"], { script: { locate: [AT], typeText: [undefined] } }).pipe(
+      lak(["agent", "send", "block:B", "--", "-1"], { script: { locate: [AT], typeText: [undefined] } }).pipe(
         Effect.map(({ exit, stdout, calls }) => {
           expect(exit).toBe(0)
           expect(calls).toEqual([
@@ -222,12 +222,12 @@ describe("lak agent", () => {
     it.effect.each([
       {
         name: "BLOCKED",
-        args: ["send", "block:B", "--", "hi"],
+        args: ["send", "block:B", "--submit", "--", "hi"],
         script: { locate: [AT], read: [BLOCKED] },
         exit: 1,
         hints: [
-          "It is blocked at a prompt (permission), so send is refused. Read the prompt in its terminal and answer it:",
-          "lak agent type block:B -- <text>",
+          "It is blocked at a prompt (permission), so submitting a message is refused. Read the prompt in its terminal and type the answer:",
+          "lak agent send block:B -- <text>",
           "To wait until it moves on, you can run:",
           `lak agent wait block:B --since ${EARLIER}`,
         ],
@@ -252,7 +252,7 @@ describe("lak agent", () => {
       { name: "INVALID_ARGUMENT", args: ["send", "block:B"], script: {}, exit: 2, hints: [] },
       {
         name: "NOT_FOUND",
-        args: ["type", "block:B", "--", "1"],
+        args: ["send", "block:B", "--", "1"],
         script: { locate: [{ gone: true } as const] },
         exit: 1,
         hints: [],

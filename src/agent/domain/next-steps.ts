@@ -1,10 +1,15 @@
 import type { BlockedKind, State, WaitReason } from "./model.js"
 
-/** Typed next step. Entry points render it: CLI syntax in `agent/cli.ts`, MCP in `agent/mcp.ts`. */
+/**
+ * Typed next step. Entry points render it: CLI syntax in `agent/cli.ts`, MCP in `agent/mcp.ts`.
+ * `submit` is `send` with submit on; `send` alone types without Enter.
+ */
+export type Verb = "wait" | "send" | "submit" | "close" | "inspect"
+
 export type NextStep =
   | {
       readonly _tag: "Run"
-      readonly verb: "wait" | "send" | "type" | "close" | "inspect"
+      readonly verb: Verb
       readonly id: string
       /** Only for `wait`. Null or absent drops the flag or property. */
       readonly since?: string | null
@@ -26,7 +31,6 @@ type WaitResult =
 export type Outcome =
   | { readonly _tag: "New"; readonly id: string; readonly since: string }
   | { readonly _tag: "Send"; readonly id: string; readonly since: string }
-  | { readonly _tag: "Type"; readonly id: string; readonly since: string }
   | { readonly _tag: "Close" }
   | { readonly _tag: "Wait"; readonly id: string; readonly result: WaitResult }
   | {
@@ -63,31 +67,26 @@ const HINTS = {
   sendFollowUp: "To send a follow-up, you can run:",
   closeIt: "To close it, you can run:",
   blocked: (kind: BlockedKind | undefined) =>
-    `It is blocked at a prompt${kind === undefined ? "" : ` (${kind})`}, so send is refused. Read the prompt in its terminal and answer it:`,
+    `It is blocked at a prompt${kind === undefined ? "" : ` (${kind})`}, so submitting a message is refused. Read the prompt in its terminal and type the answer:`,
   waitMovesOn: "To wait until it moves on, you can run:",
   exited: (exitCode: number | undefined) =>
     `Its CLI quit${exitCode === undefined ? "" : ` with exit code ${exitCode}`}. You can read its output in its terminal.`,
   closePane: "To close the pane, you can run:",
   timedOut: "It has not finished yet. To keep waiting, you can run:",
   notLive: "Its CLI has quit. To close the pane, you can run:",
-  sendUncertain:
-    "The text may be sitting unsent in its composer. You may want to look at its terminal before retrying.",
+  sendUncertain: "The message may or may not have reached it. You may want to look at its terminal before retrying.",
   checkState: "To check its state, you can run:",
   rexUnreachable: "The Rex server is not reachable; lak never starts it.",
   maybeStarted: (session: string, label: string) =>
     `The agent may have started in session ${session} as ${label}. You may want to look there before retrying.`,
 }
 
-const run = (
-  verb: "wait" | "send" | "type" | "close" | "inspect",
-  id: string,
-  text: string,
-  since?: string | null,
-): NextStep => (since === undefined ? { _tag: "Run", verb, id, text } : { _tag: "Run", verb, id, text, since })
+const run = (verb: Verb, id: string, text: string, since?: string | null): NextStep =>
+  since === undefined ? { _tag: "Run", verb, id, text } : { _tag: "Run", verb, id, text, since }
 const say = (text: string): NextStep => ({ _tag: "Say", text })
 
 const blockedSteps = (id: string, kind: BlockedKind | undefined, stateAt: string | null): ReadonlyArray<NextStep> => [
-  run("type", id, HINTS.blocked(kind)),
+  run("send", id, HINTS.blocked(kind)),
   run("wait", id, HINTS.waitMovesOn, stateAt),
 ]
 
@@ -98,7 +97,7 @@ const exitedSteps = (id: string, exitCode: number | undefined): ReadonlyArray<Ne
 
 const finishedSteps = (id: string): ReadonlyArray<NextStep> => [
   say(HINTS.turnEnded),
-  run("send", id, HINTS.sendFollowUp),
+  run("submit", id, HINTS.sendFollowUp),
   run("close", id, HINTS.closeIt),
 ]
 
@@ -148,7 +147,6 @@ export const nextSteps = (o: Outcome): ReadonlyArray<NextStep> => {
   switch (o._tag) {
     case "New":
     case "Send":
-    case "Type":
       return [run("wait", o.id, HINTS.waitNext, o.since)]
     case "Close":
       return []

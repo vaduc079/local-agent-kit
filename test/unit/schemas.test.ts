@@ -38,10 +38,13 @@ const examples: ReadonlyArray<readonly [string, Schema.Decoder<unknown>, unknown
       { id, runtime, since: OFFSET, hints: [] },
     ],
   ],
-  ["send input", M.SendInput, { id, message: "-x hello" }, [{ id }, { id, message: "" }]],
+  [
+    "send input",
+    M.SendInput,
+    { id, text: "-x hello", submit: true },
+    [{ id }, { id, text: "" }, { id, text: "hi", submit: "yes" }],
+  ],
   ["send output", M.SendOutput, { id, since: T, hints: [] }, [{ id, since: "yesterday", hints: [] }]],
-  ["type input", M.TypeInput, { id, text: "-1" }, [{ id }, { id, text: "" }]],
-  ["type output", M.TypeOutput, { id, since: T, hints: [] }, [{ id, since: "yesterday", hints: [] }]],
   ["inspect input", M.InspectInput, { id }, [{}, { id: "" }]],
   [
     "inspect output",
@@ -93,6 +96,13 @@ describe("verb payloads", () => {
   it("input times stay lenient where output times are canonical", () => {
     expect(ok(M.WaitInput, { id, since: OFFSET })).toBe(true)
     expect(ok(M.SendOutput, { id, since: OFFSET, hints: [] })).toBe(false)
+  })
+
+  it("send input defaults submit to false and publishes it as optional", () => {
+    expect(Schema.decodeUnknownSync(M.SendInput)({ id, text: "1" })).toEqual({ id, text: "1", submit: false })
+    const send = Schema.toJsonSchemaDocument(M.SendInput).schema as any
+    expect(send.required).toEqual(["id", "text"])
+    expect(send.properties.submit.default).toBe(false)
   })
 
   it("keeps unknown Rex record fields and passes unknown states through", () => {

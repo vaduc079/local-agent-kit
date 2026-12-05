@@ -76,7 +76,7 @@ describe("error mapping", () => {
   )
 })
 
-describe("read, watch, typeText, pressEnter", () => {
+describe("read, watch, typeText, submitText", () => {
   it.effect("read passes the block's session and id and returns gone as is", () =>
     Effect.gen(function* () {
       const { result, calls } = yield* withRuntime({ readState: () => Effect.succeed({ gone: true }) }, (runtime) =>
@@ -98,14 +98,14 @@ describe("read, watch, typeText, pressEnter", () => {
     }),
   )
 
-  it.effect("typeText sends the text and pressEnter sends the enter key", () =>
+  it.effect("typeText sends the text and submitText submits it", () =>
     Effect.gen(function* () {
-      const { calls } = yield* withRuntime({ sendText: () => Effect.void, sendKey: () => Effect.void }, (runtime) =>
-        Effect.andThen(runtime.typeText(AT, "hello"), runtime.pressEnter(AT)),
+      const { calls } = yield* withRuntime({ sendText: () => Effect.void, submitText: () => Effect.void }, (runtime) =>
+        Effect.andThen(runtime.typeText(AT, "hello"), runtime.submitText(AT, "bye")),
       )
       expect(calls).toEqual([
         { method: "sendText", args: ["session:S", "block:B", "hello"] },
-        { method: "sendKey", args: ["session:S", "block:B", "enter"] },
+        { method: "submitText", args: ["session:S", "block:B", "bye"] },
       ])
     }),
   )

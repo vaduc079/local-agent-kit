@@ -5,6 +5,7 @@ import * as Stdio from "effect/Stdio"
 import { Agents, agentsLayer, type AgentsShape } from "../../../src/agent/Agents.js"
 import { agentError } from "../../../src/agent/domain/errors.js"
 import type { Caller } from "../../../src/agent/mcp.js"
+import type { Verb } from "../../../src/agent/domain/next-steps.js"
 import { detectRuntime } from "../../../src/app/layers.js"
 import { rootCommand } from "../../../src/app/root-command.js"
 import { Harnesses } from "../../../src/agent/Harness.js"
@@ -23,7 +24,6 @@ const unexpected = () => Effect.die("unexpected call")
 const stubAgents = (methods: Partial<AgentsShape>): AgentsShape => ({
   new: unexpected,
   send: unexpected,
-  type: unexpected,
   inspect: unexpected,
   close: unexpected,
   ...methods,
@@ -98,14 +98,12 @@ describe("initialize and tools/list", () => {
       expect(waitAt).toBeLessThan(250)
       expect(instructions.replace(/\s+/gu, " ")).toMatch(/mr_inspect[^.]*`lak mr watch` is CLI only[^.]*background/u)
       const tools: Array<any> = r.get(1).tools
-      expect(tools).toHaveLength(6)
+      expect(tools).toHaveLength(5)
       expect(Object.fromEntries(tools.map((t) => [t.name, t.description]))).toEqual({
         agent_new:
           "Start a CLI agent (claude, codex or pi) with a first prompt in a new terminal window. Returns its id and since. To be woken, run `lak agent wait <id> --since <since>` in the background.",
         agent_send:
-          "Type a message into an agent's prompt and press Enter. Refused while the agent is blocked, such as at a permission request; to answer that prompt, use agent_type instead. Refused after its CLI has exited. Only one party should type into an agent at a time. Returns since for the next wait.",
-        agent_type:
-          "Type text into an agent's terminal as is, such as an answer to its prompt. Never presses Enter or checks its state, so the text goes to whatever has focus: read its terminal first. Returns since for the next wait.",
+          "Type text into an agent's terminal. With submit: true, send a message: the text is pasted and Enter pressed as one input, refused while the agent is blocked, such as at a permission request, or after its CLI has exited. Without submit, the text is typed as is with no Enter and no state check, such as an answer to its prompt, so it goes to whatever has focus: read its terminal first. Only one party should type into an agent at a time. Returns since for the next wait.",
         agent_inspect:
           "Show one agent's current lifecycle state, when it changed, where it runs, and the app and message it reports.",
         agent_close: "Close an agent's terminal, which ends its CLI.",
@@ -134,13 +132,12 @@ describe("initialize and tools/list", () => {
         "object",
         "object",
         "object",
-        "object",
       ])
     }),
   )
 })
 
-const run = (verb: "wait" | "send" | "close" | "inspect", since?: string | null) =>
+const run = (verb: Verb, since?: string | null) =>
   since === undefined
     ? { _tag: "Run" as const, verb, id: "block:B", text: `${verb}?` }
     : { _tag: "Run" as const, verb, id: "block:B", text: `${verb}?`, since }
@@ -170,6 +167,7 @@ describe("tools/call inside Rex", () => {
             run("wait", SINCE),
             run("wait", null),
             run("send"),
+            run("submit"),
             run("close"),
             run("inspect"),
           ],
@@ -183,7 +181,9 @@ describe("tools/call inside Rex", () => {
         "wait?",
         "lak agent wait block:B",
         "send?",
-        'agent_send {"id":"block:B","message":"<text>"}',
+        'agent_send {"id":"block:B","text":"<text>"}',
+        "submit?",
+        'agent_send {"id":"block:B","text":"<text>","submit":true}',
         "close?",
         'agent_close {"id":"block:B"}',
         "inspect?",
@@ -207,7 +207,7 @@ describe("tools/call inside Rex", () => {
     }).pipe(Effect.provide(Layer.provide(agentsLayer, Layer.merge(fake.layer, harnesses))))
   })
 
-  it.effect("a blocked agent_send points to agent_type, which types the answer as is", () => {
+  it.effect("a blocked agent_send with submit points to agent_send without it, which types the answer as is", () => {
     const blocked = {
       records: [{ state: "blocked", kind: "permission", updated_at: SINCE }],
       child: { pid: 1 },
@@ -217,11 +217,11 @@ describe("tools/call inside Rex", () => {
     const harnesses = Layer.succeed(Harnesses, { get: () => assert.fail("unexpected harness lookup") })
     return Effect.gen(function* () {
       const caller = Result.succeed({ callerId: "block:C", agents: yield* Agents })
-      const refused = yield* call(caller, "agent_send", { id: "block:B", message: "hi" })
+      const refused = yield* call(caller, "agent_send", { id: "block:B", text: "hi", submit: true })
       expect(refused.isError).toBe(true)
-      expect(refused.structuredContent.hints).toContain('agent_type {"id":"block:B","text":"<text>"}')
+      expect(refused.structuredContent.hints).toContain('agent_send {"id":"block:B","text":"<text>"}')
 
-      const typed = yield* call(caller, "agent_type", { id: "block:B", text: "1" })
+      const typed = yield* call(caller, "agent_send", { id: "block:B", text: "1" })
       expect(fake.calls.filter((c) => c.method === "typeText").map((c) => c.args)).toEqual([[RUNTIME, "1"]])
       const since = typed.structuredContent.since
       expectWire(typed, false, {
@@ -239,7 +239,7 @@ describe("tools/call inside Rex", () => {
     const agents = inRex({
       send: ({ id }) => agentError({ code: "NOT_LIVE", id }, "quit"),
     })
-    return Effect.map(call(agents, "agent_send", { id: "block:B", message: "hi" }), (result) => {
+    return Effect.map(call(agents, "agent_send", { id: "block:B", text: "hi", submit: true }), (result) => {
       expectWire(result, true, {
         code: "NOT_LIVE",
         message: "quit",
@@ -250,7 +250,8 @@ describe("tools/call inside Rex", () => {
 
   it.effect.each([
     { name: "agent_send", args: { id: "block:B" } },
-    { name: "agent_type", args: { id: "block:B", text: "" } },
+    { name: "agent_send", args: { id: "block:B", text: "" } },
+    { name: "agent_send", args: { id: "block:B", text: "hi", submit: "yes" } },
     { name: "agent_new", args: { harness: "vim", model: "m", prompt: "hi" } },
     { name: "agent_new", args: { harness: "pi", model: "m", prompt: "hi", label: "-x" } },
     { name: "agent_inspect", args: { id: "" } },
@@ -359,7 +360,6 @@ describe("every advertised outputSchema", () => {
   const SUCCESS: Record<string, object> = {
     agent_new: { ...RUNTIME_ID, since: SINCE, hints: [] },
     agent_send: { id: "block:B", since: SINCE, hints: ["h"] },
-    agent_type: { id: "block:B", since: SINCE, hints: [] },
     agent_inspect: { ...RUNTIME_ID, state: "idle", state_at: SINCE, hints: [] },
     agent_close: { id: "block:B", hints: [] },
     mr_inspect: {

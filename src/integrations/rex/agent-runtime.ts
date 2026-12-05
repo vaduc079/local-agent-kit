@@ -56,7 +56,7 @@ export const rexRuntimeLayer: Layer.Layer<Runtime, never, RexClient> = Layer.eff
 
       typeText: (at, text) => rex.sendText(at.session, at.block, text).pipe(Effect.mapError(toAgentError)),
 
-      pressEnter: (at) => rex.sendKey(at.session, at.block, "enter").pipe(Effect.mapError(toAgentError)),
+      submitText: (at, text) => rex.submitText(at.session, at.block, text).pipe(Effect.mapError(toAgentError)),
 
       close: (id) =>
         rex.blockClose(id).pipe(
