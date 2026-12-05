@@ -15,7 +15,7 @@ interface BlockLocation {
   readonly window_id: string
 }
 
-interface WindowNewInput {
+interface LaunchInput {
   readonly session: string
   readonly cwd: string
   readonly label: string
@@ -25,10 +25,10 @@ interface WindowNewInput {
 export interface RexClientShape {
   /** Finds a block's session and window from its id alone, so also from another session. */
   readonly blockInspect: (id: string) => Effect.Effect<BlockLocation, RexError>
-  readonly windowNew: (
-    input: WindowNewInput,
+  /** `launch.lua`: starts the window and mutes its tab on the apps showing the session; a failed mute is skipped. */
+  readonly launch: (
+    input: LaunchInput,
   ) => Effect.Effect<{ readonly window_id: string; readonly block_id: string }, RexError>
-  readonly muteWindow: (session: string, window: string) => Effect.Effect<void, RexError>
   readonly sendText: (session: string, block: string, text: string) => Effect.Effect<void, RexError>
   /** Pastes the text and presses Enter as one input, so nothing can land between them. */
   readonly submitText: (session: string, block: string, text: string) => Effect.Effect<void, RexError>
@@ -61,16 +61,7 @@ const BlockInspect = Schema.Struct({
   session_id: Schema.String,
   block: Schema.Struct({ window_id: Schema.String }),
 })
-const WindowNew = Schema.Struct({ window_id: Schema.String, block_ids: Schema.NonEmptyArray(Schema.String) })
-const Clients = Schema.Struct({
-  clients: Schema.Array(
-    Schema.Struct({
-      client_id: Schema.String,
-      info: Schema.optionalKey(Schema.Struct({ kind: Schema.String })),
-      session_ids: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
-    }),
-  ),
-})
+const Launched = Schema.Struct({ window_id: Schema.String, block_id: Schema.String })
 const ReadStateEntry = Schema.Union([
   RexSnapshot,
   Schema.Struct({ gone: Schema.Literal(true) }),
@@ -118,37 +109,9 @@ export const rexClientLayer: Layer.Layer<RexClient, never, ChildProcessSpawner> 
           Effect.map((b) => ({ session_id: b.session_id, window_id: b.block.window_id })),
         ),
 
-      windowNew: ({ session, cwd, label, argv }) =>
-        exec([
-          "window",
-          "new",
-          "-s",
-          session,
-          "--focus=false",
-          "--keep-open",
-          "--interactive",
-          "--json",
-          "-c",
-          cwd,
-          label,
-          "--",
-          ...argv,
-        ]).pipe(
-          Effect.flatMap(decodeJson("rex window new", WindowNew)),
-          Effect.map((w) => ({ window_id: w.window_id, block_id: w.block_ids[0] })),
-        ),
-
-      muteWindow: (session, window) =>
-        exec(["client", "ls", "--json"]).pipe(
-          Effect.flatMap(decodeJson("rex client ls", Clients)),
-          Effect.flatMap(({ clients }) =>
-            Effect.forEach(
-              clients.filter((c) => c.info?.kind === "app" && (c.session_ids ?? []).includes(session)),
-              (c) =>
-                Effect.ignore(exec(["-C", c.client_id, "do", "client.tab.mute", "muted=true", `window_id=${window}`])),
-              { concurrency: 1, discard: true },
-            ),
-          ),
+      launch: (input) =>
+        exec(["do", "-s", input.session, script("launch.lua"), "--args", JSON.stringify(input)]).pipe(
+          Effect.flatMap(decodeJson("launch.lua", Launched)),
         ),
 
       sendText: (session, block, body) =>

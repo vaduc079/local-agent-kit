@@ -23,8 +23,7 @@ export const makeFakeRexClient = (impl: Partial<RexClientShape>) => {
 
   const client: RexClientShape = {
     blockInspect: effect("blockInspect", impl.blockInspect),
-    windowNew: effect("windowNew", impl.windowNew),
-    muteWindow: effect("muteWindow", impl.muteWindow),
+    launch: effect("launch", impl.launch),
     sendText: effect("sendText", impl.sendText),
     submitText: effect("submitText", impl.submitText),
     blockClose: effect("blockClose", impl.blockClose),

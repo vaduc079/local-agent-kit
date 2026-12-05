@@ -55,7 +55,7 @@ export type ErrorOutcome =
   | { readonly code: "NOT_LIVE" | "SEND_UNCERTAIN"; readonly id: string }
   | {
       readonly code: "RUNTIME_ERROR"
-      /** Set when `rex window new` was already issued. */
+      /** Set when the window request was already issued. */
       readonly launched?: { readonly session: string; readonly label: string } | undefined
     }
   | { readonly code: "RUNTIME_UNAVAILABLE" | "RUNTIME_NOT_DETECTED" | "NOT_FOUND" | "INVALID_ARGUMENT" }

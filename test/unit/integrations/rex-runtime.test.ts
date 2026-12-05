@@ -115,36 +115,22 @@ describe("launch", () => {
   const input = { session: "session:S", cwd: "/work", label: "task", argv: ["pi", "hi"] }
   const created = { window_id: "window:W", block_id: "block:B" }
 
-  it.effect("starts the window, mutes it, and returns the new block's location", () =>
+  it.effect("launches in one call and returns the new block's location", () =>
     Effect.gen(function* () {
-      const { result, calls } = yield* withRuntime(
-        { windowNew: () => Effect.succeed(created), muteWindow: () => Effect.void },
-        (runtime) => runtime.launch(input),
+      const { result, calls } = yield* withRuntime({ launch: () => Effect.succeed(created) }, (runtime) =>
+        runtime.launch(input),
       )
       expect(result).toEqual(AT)
-      expect(calls).toEqual([
-        { method: "windowNew", args: [input] },
-        { method: "muteWindow", args: ["session:S", "window:W"] },
-      ])
-    }),
-  )
-
-  it.effect("still succeeds when muting fails", () =>
-    Effect.gen(function* () {
-      const { result } = yield* withRuntime(
-        { windowNew: () => Effect.succeed(created), muteWindow: () => Effect.fail(rexError("failed")) },
-        (runtime) => runtime.launch(input),
-      )
-      expect(result).toEqual(AT)
+      expect(calls).toEqual([{ method: "launch", args: [input] }])
     }),
   )
 
   it.effect.each(["not_found", "unavailable", "failed"] as const)(
-    "a %s failure of window new says the agent may have started",
+    "a %s failure of launch says the agent may have started",
     (kind) =>
       Effect.gen(function* () {
         const { result } = yield* withRuntime(
-          { windowNew: () => Effect.fail(new RexError({ kind, message: "undecodable output; stdout: oops" })) },
+          { launch: () => Effect.fail(new RexError({ kind, message: "undecodable output; stdout: oops" })) },
           (runtime) => Effect.flip(runtime.launch(input)),
         )
         expect(result.code).toBe("RUNTIME_ERROR")

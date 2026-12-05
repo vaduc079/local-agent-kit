@@ -33,6 +33,9 @@ const SNAPSHOT = {
 
 afterEach(() => vi.unstubAllEnvs())
 
+const failedLaunch = (rex: RexClientShape) =>
+  Effect.flip(rex.launch({ session: "session:S", cwd: "/work", label: "task", argv: ["pi"] }))
+
 describe("RexClient commands", () => {
   it.live("blockInspect asks for the block's session and window, scoped by the block id", () =>
     Effect.gen(function* () {
@@ -47,130 +50,42 @@ describe("RexClient commands", () => {
     }),
   )
 
-  it.live("windowNew starts the window unfocused and returns its first block", () =>
+  it.live("launch runs launch.lua in the session, with dash-leading argv kept in the JSON args", () =>
     Effect.gen(function* () {
-      const { result, calls } = yield* withRex(
-        [{ stdout: '{"window_id":"window:W","block_ids":["block:N","block:M"]}' }],
-        (rex) => rex.windowNew({ session: "session:S", cwd: "/work", label: "task", argv: ["pi", "--model", "x"] }),
+      const input = { session: "session:S", cwd: "/work", label: "task", argv: ["pi", "--model", "-x"] }
+      const { result, calls } = yield* withRex([{ stdout: '{"window_id":"window:W","block_id":"block:N"}\n' }], (rex) =>
+        rex.launch(input),
       )
       expect(result).toEqual({ window_id: "window:W", block_id: "block:N" })
-      expect(calls.map((c) => c.argv)).toEqual([
-        [
-          AUTOSTART,
-          "window",
-          "new",
-          "-s",
-          "session:S",
-          "--focus=false",
-          "--keep-open",
-          "--interactive",
-          "--json",
-          "-c",
-          "/work",
-          "task",
-          "--",
-          "pi",
-          "--model",
-          "x",
-        ],
-      ])
+      expect(calls).toHaveLength(1)
+      expect(luaCall(calls[0]!.argv)).toEqual({
+        head: [AUTOSTART, "do", "-s", "session:S", join(SRC, "launch.lua"), "--args"],
+        args: input,
+      })
     }),
   )
 
-  it.live("windowNew failure with exit 1 keeps both stdout and stderr", () =>
+  it.live("launch failure with exit 1 keeps both stdout and stderr", () =>
     Effect.gen(function* () {
-      const { result } = yield* withRex([{ exit: 1, stdout: "partial\n", stderr: "boom\n" }], (rex) =>
-        Effect.flip(rex.windowNew({ session: "session:S", cwd: "/work", label: "task", argv: ["pi"] })),
-      )
+      const { result } = yield* withRex([{ exit: 1, stdout: "partial\n", stderr: "boom\n" }], failedLaunch)
       expect(result.message).toContain("boom")
       expect(result.message).toContain("partial\n")
     }),
   )
 
-  it.live("windowNew killed by a signal keeps its stdout", () =>
+  it.live("launch killed by a signal keeps its stdout", () =>
     Effect.gen(function* () {
-      const stdout = `${JSON.stringify({ window_id: "window:W", block_ids: ["block:B"] })}\n`
-      const { result } = yield* withRex([{ stdout, signal: "SIGTERM" }], (rex) =>
-        Effect.flip(rex.windowNew({ session: "session:S", cwd: "/work", label: "task", argv: ["pi"] })),
-      )
+      const stdout = `${JSON.stringify({ window_id: "window:W", block_id: "block:B" })}\n`
+      const { result } = yield* withRex([{ stdout, signal: "SIGTERM" }], failedLaunch)
       expect(result.kind).toBe("failed")
       expect(result.message).toContain(stdout)
     }),
   )
 
-  it.live("windowNew keeps the raw stdout when it does not decode", () =>
+  it.live("launch keeps the raw stdout when it does not decode", () =>
     Effect.gen(function* () {
-      const { result } = yield* withRex([{ stdout: "oops" }], (rex) =>
-        Effect.flip(rex.windowNew({ session: "session:S", cwd: "/work", label: "task", argv: ["pi"] })),
-      )
+      const { result } = yield* withRex([{ stdout: "oops" }], failedLaunch)
       expect(result.message).toContain("stdout: oops")
-    }),
-  )
-
-  it.live("muteWindow mutes on the apps that show the session, and only those", () =>
-    Effect.gen(function* () {
-      const clients = {
-        clients: [
-          { client_id: "client:shows", info: { kind: "app" }, session_ids: ["session:S"] },
-          { client_id: "client:other", info: { kind: "app" }, session_ids: ["session:T"] },
-          { client_id: "client:cli", info: { kind: "cli" }, session_ids: ["session:S"] },
-          { client_id: "client:none", info: { kind: "app" } },
-        ],
-      }
-      const { calls } = yield* withRex([{ stdout: JSON.stringify(clients) }, {}], (rex) =>
-        rex.muteWindow("session:S", "window:W"),
-      )
-      expect(calls.map((c) => c.argv)).toEqual([
-        [AUTOSTART, "client", "ls", "--json"],
-        [AUTOSTART, "-C", "client:shows", "do", "client.tab.mute", "muted=true", "window_id=window:W"],
-      ])
-    }),
-  )
-
-  it.live("muteWindow ignores a client that has no info", () =>
-    Effect.gen(function* () {
-      const clients = {
-        clients: [
-          { client_id: "client:peer", principal: { kind: "peer" }, connection_state: "connected" },
-          { client_id: "client:shows", info: { kind: "app" }, session_ids: ["session:S"] },
-        ],
-      }
-      const { calls } = yield* withRex([{ stdout: JSON.stringify(clients) }, {}], (rex) =>
-        rex.muteWindow("session:S", "window:W"),
-      )
-      expect(calls.map((c) => c.argv.slice(1, 3))).toEqual([
-        ["client", "ls"],
-        ["-C", "client:shows"],
-      ])
-    }),
-  )
-
-  it.live("muteWindow fails, and mutes nothing, when client discovery fails", () =>
-    Effect.gen(function* () {
-      const { result, calls } = yield* withRex([{ exit: 1 }], (rex) =>
-        Effect.flip(rex.muteWindow("session:S", "window:W")),
-      )
-      expect(result.kind).toBe("failed")
-      expect(calls.map((c) => c.argv.slice(1, 3))).toEqual([["client", "ls"]])
-    }),
-  )
-
-  it.live("muteWindow still tries the next app when one mute fails", () =>
-    Effect.gen(function* () {
-      const clients = {
-        clients: [
-          { client_id: "client:one", info: { kind: "app" }, session_ids: ["session:S"] },
-          { client_id: "client:two", info: { kind: "app" }, session_ids: ["session:S"] },
-        ],
-      }
-      const { calls } = yield* withRex([{ stdout: JSON.stringify(clients) }, { exit: 1 }, {}], (rex) =>
-        rex.muteWindow("session:S", "window:W"),
-      )
-      expect(calls.map((c) => c.argv.slice(1, 3))).toEqual([
-        ["client", "ls"],
-        ["-C", "client:one"],
-        ["-C", "client:two"],
-      ])
     }),
   )
 

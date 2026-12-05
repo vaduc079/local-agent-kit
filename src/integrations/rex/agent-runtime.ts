@@ -35,20 +35,15 @@ export const rexRuntimeLayer: Layer.Layer<Runtime, never, RexClient> = Layer.eff
         ),
 
       launch: ({ session, cwd, label, argv }) =>
-        Effect.gen(function* () {
-          const window = yield* rex
-            .windowNew({ session, cwd, label, argv })
-            .pipe(
-              Effect.mapError((e) =>
-                agentError(
-                  { code: "RUNTIME_ERROR", launched: { session, label } },
-                  `${e.message} (the agent may have started in session ${session} as ${label})`,
-                ),
-              ),
-            )
-          yield* Effect.ignore(rex.muteWindow(session, window.window_id))
-          return { name: "rex", session, window: window.window_id, block: window.block_id } as const
-        }),
+        rex.launch({ session, cwd, label, argv }).pipe(
+          Effect.map((w) => ({ name: "rex", session, window: w.window_id, block: w.block_id }) as const),
+          Effect.mapError((e) =>
+            agentError(
+              { code: "RUNTIME_ERROR", launched: { session, label } },
+              `${e.message} (the agent may have started in session ${session} as ${label})`,
+            ),
+          ),
+        ),
 
       read: (at) => rex.readState(at.session, at.block).pipe(Effect.mapError(toAgentError)),
 
