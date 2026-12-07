@@ -10,7 +10,7 @@ const ENABLED = process.env["LAK_LIVE_HARNESS"] === "1"
 // @effect-diagnostics-next-line processEnv:off
 const ONLY = (process.env["LAK_LIVE_HARNESS_ONLY"] ?? "claude,codex,pi").split(",")
 
-const BIN = resolve("dist/bin.js")
+const BIN = resolve("dist/lak.mjs")
 const TURN = "3m"
 const TURN_MS = 200_000
 

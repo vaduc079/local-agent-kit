@@ -6,10 +6,10 @@
   "author": "Duc Vu",
   "type": "module",
   "bin": {
-    "lak": "dist/bin.js"
+    "lak": "dist/lak.mjs"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && mkdir -p dist/integrations/rex && cp src/integrations/rex/*.lua dist/integrations/rex/ && chmod +x dist/bin.js",
+    "build": "rolldown src/bin.ts --file dist/lak.mjs --format esm --platform node --minify && cp src/integrations/rex/*.lua dist/ && chmod +x dist/lak.mjs",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
     "knip": "knip",
@@ -31,6 +31,7 @@
     "knip": "6.48.0",
     "oxfmt": "0.79.0",
     "oxlint": "1.94.0",
+    "rolldown": "1.2.19",
     "typescript": "7.0.2",
     "vitest": "5.1.1"
   },

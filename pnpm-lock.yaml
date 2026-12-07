@@ -200,6 +200,9 @@ importers:
       oxlint:
         specifier: 1.94.0
         version: 1.94.0
+      rolldown:
+        specifier: 1.2.19
+        version: 1.2.19
       typescript:
         specifier: 7.0.2
         version: 7.0.2
