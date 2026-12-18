@@ -4,7 +4,7 @@ export { Observation, RexRecord, RexSnapshot } from "../../shared/rex-wire.js"
 
 const NonEmpty = Schema.String.check(Schema.isNonEmpty())
 
-export const Harness = Schema.Literals(["claude", "codex", "pi"])
+export const Harness = Schema.Literals(["claude", "codex", "pi", "agy"])
 export type Harness = typeof Harness.Type
 
 export const State = Schema.Literals(["idle", "working", "done", "blocked", "error", "exited", "closed"])

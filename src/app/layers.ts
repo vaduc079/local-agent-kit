@@ -6,6 +6,7 @@ import { harnessesLayer } from "../agent/Harness.js"
 import type { Runtime } from "../agent/Runtime.js"
 import { glabClientLayer } from "../integrations/gitlab/GlabClient.js"
 import { glabForgeLayer } from "../integrations/gitlab/mr-forge.js"
+import { agyHarness } from "../integrations/antigravity/agent-harness.js"
 import { claudeHarness } from "../integrations/claude/agent-harness.js"
 import { codexHarness } from "../integrations/codex/agent-harness.js"
 import { piHarness } from "../integrations/pi/agent-harness.js"
@@ -32,7 +33,10 @@ export const detectRuntime = (
 export const appLayer = (detected: DetectedRuntime): Layer.Layer<Agents | Runtime, never, ChildProcessSpawner> =>
   Layer.provideMerge(
     agentsLayer,
-    Layer.merge(detected.layer, harnessesLayer({ claude: claudeHarness, codex: codexHarness, pi: piHarness })),
+    Layer.merge(
+      detected.layer,
+      harnessesLayer({ claude: claudeHarness, codex: codexHarness, pi: piHarness, agy: agyHarness }),
+    ),
   )
 
 export const mrLayer: Layer.Layer<MergeRequests, never, ChildProcessSpawner> = Layer.provide(

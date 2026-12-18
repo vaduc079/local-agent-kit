@@ -101,7 +101,7 @@ describe("initialize and tools/list", () => {
       expect(tools).toHaveLength(5)
       expect(Object.fromEntries(tools.map((t) => [t.name, t.description]))).toEqual({
         agent_new:
-          "Start a CLI agent (claude, codex or pi) with a first prompt in a new terminal window. Returns its id and since. To be woken, run `lak agent wait <id> --since <since>` in the background.",
+          "Start a CLI agent with a first prompt in a new terminal window. Returns its id and since. To be woken, run `lak agent wait <id> --since <since>` in the background.",
         agent_send:
           "Type text into an agent's terminal. With submit: true, send a message: the text is pasted and Enter pressed as one input, refused while the agent is blocked, such as at a permission request, or after its CLI has exited. Without submit, the text is typed as is with no Enter and no state check, such as an answer to its prompt, so it goes to whatever has focus: read its terminal first. Only one party should type into an agent at a time. Returns since for the next wait.",
         agent_inspect:

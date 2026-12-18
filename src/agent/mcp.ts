@@ -72,7 +72,7 @@ const tool =
 const TOOLS = [
   tool(
     "agent_new",
-    "Start a CLI agent (claude, codex or pi) with a first prompt in a new terminal window. Returns its id and since. To be woken, run `lak agent wait <id> --since <since>` in the background.",
+    "Start a CLI agent with a first prompt in a new terminal window. Returns its id and since. To be woken, run `lak agent wait <id> --since <since>` in the background.",
     NewInput,
     NewOutput,
     (c, input) => c.agents.new(c.callerId, input),

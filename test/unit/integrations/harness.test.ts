@@ -5,6 +5,7 @@ import { dirname, join } from "node:path"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Harnesses, harnessesLayer } from "../../../src/agent/Harness.js"
+import { agyHarness } from "../../../src/integrations/antigravity/agent-harness.js"
 import { claudeHarness } from "../../../src/integrations/claude/agent-harness.js"
 import { codexHarness } from "../../../src/integrations/codex/agent-harness.js"
 import { piHarness } from "../../../src/integrations/pi/agent-harness.js"
@@ -40,6 +41,15 @@ describe("start argv", () => {
         "anthropic/claude-opus-5-5",
         "--",
         "hi",
+      ]
+    `)
+  })
+  it("agy binds model and a dash-leading prompt with =", () => {
+    expect(agyHarness.start({ model: "gemini-4-hydrogen-low", prompt: "-n --flag  x" })).toMatchInlineSnapshot(`
+      [
+        "agy",
+        "--model=gemini-4-hydrogen-low",
+        "--prompt-interactive=-n --flag  x",
       ]
     `)
   })
@@ -106,10 +116,10 @@ describe.skipIf(piArgs === undefined)("pi argv against pi's real parser", () => 
 })
 
 describe("Harnesses registry", () => {
-  const record = { claude: claudeHarness, codex: codexHarness, pi: piHarness }
+  const record = { claude: claudeHarness, codex: codexHarness, pi: piHarness, agy: agyHarness }
   it("rejects an entry under the wrong key at type level", () => {
     // @ts-expect-error pi harness under the claude key
-    harnessesLayer({ claude: piHarness, codex: codexHarness, pi: piHarness })
+    harnessesLayer({ claude: piHarness, codex: codexHarness, pi: piHarness, agy: agyHarness })
   })
   it.effect("harnessesLayer resolves each harness by name", () =>
     Effect.gen(function* () {
@@ -117,6 +127,7 @@ describe("Harnesses registry", () => {
       expect(reg.get("claude")).toBe(claudeHarness)
       expect(reg.get("codex")).toBe(codexHarness)
       expect(reg.get("pi")).toBe(piHarness)
+      expect(reg.get("agy")).toBe(agyHarness)
     }).pipe(Effect.provide(harnessesLayer(record))),
   )
 })

@@ -9,7 +9,7 @@ import { mrTools } from "../merge-request/mcp.js"
 import type { MergeRequests } from "../merge-request/MergeRequests.js"
 
 const INSTRUCTIONS =
-  "Starts CLI agents (claude, codex, pi) in terminal windows, types into them, and reports their lifecycle: idle, working, done, blocked, error, exited, closed. It keeps no records and never reads their output. To be woken on a change, run `lak agent wait <id> --since <since>` in the background; there is no wait tool. mr_inspect shows a merge request now; `lak mr watch` is CLI only, so run it in the background to be woken when the merge request changes."
+  "Starts CLI agents (claude, codex, pi, agy) in terminal windows, types into them, and reports their lifecycle: idle, working, done, blocked, error, exited, closed. It keeps no records and never reads their output. To be woken on a change, run `lak agent wait <id> --since <since>` in the background; there is no wait tool. mr_inspect shows a merge request now; `lak mr watch` is CLI only, so run it in the background to be woken when the merge request changes."
 
 export const mcpServer = (caller: Result.Result<Caller, AgentError>) =>
   McpServer.layerStdio({

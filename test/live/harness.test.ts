@@ -3,23 +3,24 @@ import { resolve } from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { rex, rexResult, Throwaway, type Target } from "../support/rex-live.js"
 
-// These checks start real claude, codex and pi agents and spend model calls, so they run only with
+// These checks start real claude, codex, pi and agy agents and spend model calls, so they run only with
 // LAK_LIVE_HARNESS=1. LAK_LIVE_HARNESS_ONLY=claude,pi narrows the harnesses. Run `pnpm build` first.
 // @effect-diagnostics-next-line processEnv:off
 const ENABLED = process.env["LAK_LIVE_HARNESS"] === "1"
 // @effect-diagnostics-next-line processEnv:off
-const ONLY = (process.env["LAK_LIVE_HARNESS_ONLY"] ?? "claude,codex,pi").split(",")
+const ONLY = (process.env["LAK_LIVE_HARNESS_ONLY"] ?? "claude,codex,pi,agy").split(",")
 
 const BIN = resolve("dist/lak.mjs")
 const TURN = "3m"
 const TURN_MS = 200_000
 
-type Harness = "claude" | "codex" | "pi"
+type Harness = "claude" | "codex" | "pi" | "agy"
 
 const HARNESSES: ReadonlyArray<{ harness: Harness; model: string; quit: string }> = [
   { harness: "claude", model: "claude-haiku-5-5", quit: "/exit" },
   { harness: "codex", model: "gpt-6-luna", quit: "/quit" },
   { harness: "pi", model: "anthropic/claude-haiku-5-5", quit: "/quit" },
+  { harness: "agy", model: "gemini-4-hydrogen-low", quit: "/exit" },
 ]
 
 const FIVE = "What is 2 + 3? Reply with only the number as an uppercase English word."
@@ -29,7 +30,7 @@ type Out = Record<string, any>
 const throwaway = new Throwaway()
 const children: Array<ChildProcess> = []
 let caller: Target
-// Agents run in the repo: Claude Code stops at its folder-trust dialog (`blocked`, kind `permission`) in a new folder.
+// Agents run in the repo: Claude Code and agy stop at their folder-trust dialog (`blocked`, kind `permission`) in a new folder.
 const cwd = process.cwd()
 
 /** One `lak` call from the throwaway caller pane, as its JSON stdout line (or stderr line on failure). */

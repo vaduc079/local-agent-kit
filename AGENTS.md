@@ -1,6 +1,6 @@
 # local-agent-kit (lak)
 
-TypeScript 7 + Effect 4 CLI and MCP server that starts CLI agents (claude, codex, pi) in terminal windows and reports their lifecycle. Stateless: every call reads the runtime; the caller keeps ids and the `since` cursor.
+TypeScript 7 + Effect 4 CLI and MCP server that starts CLI agents (claude, codex, pi, agy) in terminal windows and reports their lifecycle. Stateless: every call reads the runtime; the caller keeps ids and the `since` cursor.
 
 ## Commands
 

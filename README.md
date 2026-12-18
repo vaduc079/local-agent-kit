@@ -1,6 +1,6 @@
 # local-agent-kit (`lak`)
 
-`lak` starts Claude Code, Codex or pi in a new terminal window and reports its lifecycle, such as `working`, `done`, `blocked` or `exited`. It never reads the agent's output; the caller does.
+`lak` starts Claude Code, Codex, pi or Antigravity in a new terminal window and reports its lifecycle, such as `working`, `done`, `blocked` or `exited`. It never reads the agent's output; the caller does.
 
 Needs Node 26 and pnpm 12 (`.mise.toml`). Agent commands must run inside a Rex terminal (Rex v1.0.2 or later).
 
@@ -19,6 +19,7 @@ lak --help
 ```sh
 pi mcp add lak -- lak mcp
 claude mcp add -s user lak -- lak mcp
+agy mcp add lak -- lak mcp
 ```
 
 Codex (`~/.codex/config.toml`):
@@ -49,5 +50,5 @@ See `lak --help` for the rest.
 ```sh
 pnpm check                                  # format, lint, typecheck, knip, unit tests
 pnpm test:live                              # against the real Rex server; starts no agents
-LAK_LIVE_HARNESS=1 pnpm test:live harness   # also starts claude, codex and pi (spends model calls; run pnpm build first)
+LAK_LIVE_HARNESS=1 pnpm test:live harness   # also starts claude, codex, pi and agy (spends model calls; run pnpm build first)
 ```

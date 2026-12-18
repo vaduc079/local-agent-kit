@@ -57,7 +57,7 @@ export const agentCommand = (detected: DetectedServices) => {
   const newCommand = Command.make(
     "new",
     {
-      harness: Flag.String("harness").pipe(Flag.withDescription("claude, codex or pi.")),
+      harness: Flag.String("harness").pipe(Flag.withDescription("claude, codex, pi or agy.")),
       model: Flag.String("model"),
       label: Flag.String("label").pipe(Flag.withDescription("Window title; defaults to the harness."), Flag.optional),
       cwd: Flag.String("cwd").pipe(Flag.withDescription("Defaults to the current directory."), Flag.optional),
