@@ -30,7 +30,10 @@ const BLOCKED = snapshot({ state: "blocked", kind: "permission", updated_at: EAR
 const EXITED: RexRead = { records: [], child: null, last_exit: { exit_code: 3 } }
 
 const harnesses = Layer.succeed(Harnesses, {
-  get: (name) => ({ name, start: ({ model, prompt }) => [name, model, prompt] }),
+  get: (name) => ({
+    name,
+    start: ({ model, effort, prompt }) => [name, model, ...(effort === undefined ? [] : [effort]), prompt],
+  }),
 })
 
 /** Runs `use` with the clock at `NOW`. `slow` makes a Runtime method take 5 s before it acts. */
@@ -74,6 +77,16 @@ describe("new", () => {
         ])
         expect(result).toMatchObject({ id: "block:B", runtime: AT, since: NOW })
         expect(result.next).toMatchObject([{ _tag: "Run", verb: "wait", id: "block:B", since: NOW }])
+      }),
+    ),
+  )
+
+  it.effect("forwards effort to the harness when provided", () =>
+    withAgents({ locate: [CALLER], launch: [AT] }, (agents) =>
+      agents.new("block:C", { ...newInput, effort: "high" }),
+    ).pipe(
+      Effect.map(({ calls }) => {
+        expect(calls[1]?.args).toEqual([expect.objectContaining({ argv: ["pi", "m", "high", "hello"] })])
       }),
     ),
   )

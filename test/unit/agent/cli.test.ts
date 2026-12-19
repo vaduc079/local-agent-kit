@@ -21,7 +21,9 @@ const IDLE = snapshot()
 const DONE = snapshot({ state: "done", updated_at: EARLIER })
 const BLOCKED = snapshot({ state: "blocked", kind: "permission", updated_at: EARLIER })
 
-const harnesses = Layer.succeed(Harnesses, { get: (name) => ({ name, start: ({ prompt }) => [name, prompt] }) })
+const harnesses = Layer.succeed(Harnesses, {
+  get: (name) => ({ name, start: ({ effort, prompt }) => [name, ...(effort === undefined ? [] : [effort]), prompt] }),
+})
 
 interface Run {
   readonly script?: RuntimeScript
@@ -189,6 +191,19 @@ describe("lak agent", () => {
     ),
   )
 
+  it.effect("new forwards --effort to the harness", () =>
+    lak(["agent", "new", "--harness", "pi", "--model", "m", "--effort", "high", "--", "-p"], {
+      script: { locate: [AT], launch: [AT] },
+    }).pipe(
+      Effect.map(({ exit, calls }) => {
+        expect(exit).toBe(0)
+        expect(calls.find((c) => c.method === "launch")?.args).toEqual([
+          { session: "session:S", cwd: process.cwd(), label: "pi", argv: ["pi", "high", "-p"] },
+        ])
+      }),
+    ),
+  )
+
   it.effect.each([
     { args: ["--help"], text: "Start, message, wait on, inspect and close CLI agents." },
     { args: ["--help"], text: /^[ \t]*mcp[ \t]+Serve tools over MCP on stdio\.$/mu },
@@ -260,6 +275,13 @@ describe("lak agent", () => {
       {
         name: "INVALID_ARGUMENT",
         args: ["new", "--harness", "pi", "--model", "m", "--cwd", "", "--", "hi"],
+        script: {},
+        exit: 2,
+        hints: [],
+      },
+      {
+        name: "INVALID_ARGUMENT",
+        args: ["new", "--harness", "pi", "--model", "m", "--effort", "", "--", "hi"],
         script: {},
         exit: 2,
         hints: [],

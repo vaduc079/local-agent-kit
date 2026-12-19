@@ -57,7 +57,11 @@ export const agentsLayer: Layer.Layer<Agents, never, Runtime | Harnesses> = Laye
             session: caller.session,
             cwd,
             label: input.label ?? input.harness,
-            argv: harnesses.get(input.harness).start({ model: input.model, prompt: input.prompt }),
+            argv: harnesses.get(input.harness).start({
+              model: input.model,
+              prompt: input.prompt,
+              effort: input.effort,
+            }),
           })
           const id = runtimeInfo.block
           return { id, runtime: runtimeInfo, since, next: nextSteps({ _tag: "New", id, since }) }

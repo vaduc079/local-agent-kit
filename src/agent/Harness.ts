@@ -7,7 +7,11 @@ import type { Harness as HarnessName } from "./domain/model.js"
  */
 export interface Harness {
   readonly name: HarnessName
-  readonly start: (input: { readonly model: string; readonly prompt: string }) => ReadonlyArray<string>
+  readonly start: (input: {
+    readonly model: string
+    readonly prompt: string
+    readonly effort?: string | undefined
+  }) => ReadonlyArray<string>
 }
 
 export type NamedHarness<N extends HarnessName> = Harness & { readonly name: N }

@@ -151,10 +151,13 @@ describe("tools/call inside Rex", () => {
         return Effect.succeed({ id: "block:B", runtime: RUNTIME, since: SINCE, next: [] })
       },
     })
-    return Effect.map(call(agents, "agent_new", { harness: "pi", model: "m", prompt: "hi" }), (result) => {
-      expect(seen).toEqual(["block:C", { harness: "pi", model: "m", prompt: "hi" }])
-      expectWire(result, false, { id: "block:B", runtime: RUNTIME, since: SINCE, hints: [] })
-    })
+    return Effect.map(
+      call(agents, "agent_new", { harness: "pi", model: "m", effort: "high", prompt: "hi" }),
+      (result) => {
+        expect(seen).toEqual(["block:C", { harness: "pi", model: "m", effort: "high", prompt: "hi" }])
+        expectWire(result, false, { id: "block:B", runtime: RUNTIME, since: SINCE, hints: [] })
+      },
+    )
   })
 
   it.effect("renders a Run step as its text, then the command alone, and a wait as `lak agent wait`", () => {

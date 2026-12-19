@@ -1,7 +1,12 @@
-export const startArgv = (input: { model: string; prompt: string }): ReadonlyArray<string> => [
+export const startArgv = (input: {
+  readonly model: string
+  readonly prompt: string
+  readonly effort?: string | undefined
+}): ReadonlyArray<string> => [
   "pi",
   "--model",
   input.model,
+  ...(input.effort === undefined ? [] : ["--thinking", input.effort]),
   "--",
   // pi's parser (dist/cli/args.js) ends options at `--` and takes what follows as messages,
   // except an arg starting with `@`, which it reads as a file reference. It does not trim messages,

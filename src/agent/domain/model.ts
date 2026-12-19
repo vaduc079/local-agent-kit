@@ -30,6 +30,12 @@ const Hints = Schema.Array(Schema.String)
 export const NewInput = Schema.Struct({
   harness: Harness,
   model: NonEmpty,
+  effort: Schema.optionalKey(
+    NonEmpty.annotate({
+      description:
+        "Reasoning effort level, passed through to the harness (model-dependent, e.g. low, medium, high, xhigh, max). Defaults to the harness's default.",
+    }),
+  ),
   prompt: NonEmpty,
   label: Schema.optionalKey(
     NonEmpty.check(Schema.isPattern(/^[^-]/u)).annotate({

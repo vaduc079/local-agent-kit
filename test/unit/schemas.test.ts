@@ -21,11 +21,12 @@ const examples: ReadonlyArray<readonly [string, Schema.Decoder<unknown>, unknown
   [
     "new input",
     M.NewInput,
-    { harness: "pi", model: "m", prompt: "-hi", label: "any title", cwd: "/a" },
+    { harness: "pi", model: "m", effort: "high", prompt: "-hi", label: "any title", cwd: "/a" },
     [
       { harness: "gpt", model: "m", prompt: "hi" },
       { harness: "pi", model: "m" },
       { harness: "pi", model: "m", prompt: "" },
+      { harness: "pi", model: "m", prompt: "hi", effort: "" },
     ],
   ],
   [
@@ -96,6 +97,17 @@ describe("verb payloads", () => {
   it("input times stay lenient where output times are canonical", () => {
     expect(ok(M.WaitInput, { id, since: OFFSET })).toBe(true)
     expect(ok(M.SendOutput, { id, since: OFFSET, hints: [] })).toBe(false)
+  })
+
+  it("new input publishes effort as an optional non-empty string", () => {
+    expect(Schema.decodeSync(M.NewInput)({ harness: "pi", model: "m", prompt: "hi" })).toEqual({
+      harness: "pi",
+      model: "m",
+      prompt: "hi",
+    })
+    const schema = Schema.toJsonSchemaDocument(M.NewInput).schema as any
+    expect(schema.required).toEqual(["harness", "model", "prompt"])
+    expect(schema.properties.effort).toMatchObject({ type: "string", minLength: 1 })
   })
 
   it("send input defaults submit to false and publishes it as optional", () => {

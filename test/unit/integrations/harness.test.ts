@@ -53,6 +53,41 @@ describe("start argv", () => {
       ]
     `)
   })
+  it("each harness maps an optional effort level to its CLI flag", () => {
+    expect(claudeHarness.start({ model: "opus", effort: "high", prompt: "hi" })).toEqual([
+      "claude",
+      "--model",
+      "opus",
+      "--effort",
+      "high",
+      "--",
+      "hi",
+    ])
+    expect(codexHarness.start({ model: "gpt-5", effort: "xhigh", prompt: "hi" })).toEqual([
+      "codex",
+      "--model",
+      "gpt-5",
+      "--config",
+      'model_reasoning_effort="xhigh"',
+      "--",
+      "hi",
+    ])
+    expect(piHarness.start({ model: "anthropic/claude-opus-5-5", effort: "medium", prompt: "hi" })).toEqual([
+      "pi",
+      "--model",
+      "anthropic/claude-opus-5-5",
+      "--thinking",
+      "medium",
+      "--",
+      "hi",
+    ])
+    expect(agyHarness.start({ model: "gemini-4-neon-high", effort: "low", prompt: "hi" })).toEqual([
+      "agy",
+      "--model=gemini-4-neon-high",
+      "--effort=low",
+      "--prompt-interactive=hi",
+    ])
+  })
 })
 
 const piArgsPath = (): string | undefined => {
@@ -84,6 +119,7 @@ type PiParsed = {
   unknownFlags: ReadonlyMap<string, unknown>
   diagnostics: ReadonlyArray<unknown>
   model?: string
+  thinking?: string
   help?: boolean
   version?: boolean
   print?: boolean
@@ -103,8 +139,9 @@ const piFixtures: ReadonlyArray<{ name: string; prompt: string; message: string 
 describe.skipIf(piArgs === undefined)("pi argv against pi's real parser", () => {
   it.each(piFixtures)("delivers $name as the one message", async ({ prompt, message }) => {
     const { parseArgs } = (await import(piArgs!)) as { parseArgs: (args: ReadonlyArray<string>) => PiParsed }
-    const parsed = parseArgs(piHarness.start({ model: "p/m", prompt }).slice(1))
+    const parsed = parseArgs(piHarness.start({ model: "p/m", effort: "high", prompt }).slice(1))
     expect(parsed.model).toBe("p/m")
+    expect(parsed.thinking).toBe("high")
     expect(parsed.help).toBeUndefined()
     expect(parsed.version).toBeUndefined()
     expect(parsed.print).toBeUndefined()

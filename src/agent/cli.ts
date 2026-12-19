@@ -59,17 +59,22 @@ export const agentCommand = (detected: DetectedServices) => {
     {
       harness: Flag.String("harness").pipe(Flag.withDescription("claude, codex, pi or agy.")),
       model: Flag.String("model"),
+      effort: Flag.String("effort").pipe(
+        Flag.withDescription("Reasoning effort level (model-dependent); defaults to the harness's default."),
+        Flag.optional,
+      ),
       label: Flag.String("label").pipe(Flag.withDescription("Window title; defaults to the harness."), Flag.optional),
       cwd: Flag.String("cwd").pipe(Flag.withDescription("Defaults to the current directory."), Flag.optional),
       prompt: Argument.String("prompt").pipe(Argument.withDescription("The first prompt; put it after `--`.")),
     },
-    ({ harness, model, label, cwd, prompt }) =>
+    ({ harness, model, effort, label, cwd, prompt }) =>
       onRuntime((callerId) =>
         Effect.gen(function* () {
           const input = yield* decode(NewInput, {
             harness,
             model,
             prompt,
+            ...(Option.isSome(effort) ? { effort: effort.value } : {}),
             ...(Option.isSome(label) ? { label: label.value } : {}),
             ...(Option.isSome(cwd) ? { cwd: cwd.value } : {}),
           })
