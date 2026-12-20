@@ -1,0 +1,292 @@
+package gitlab
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+const glabStatusTimeout = 5 * time.Second
+
+type Token struct {
+	Value string
+}
+
+type TokenProvider interface {
+	Resolve(ctx context.Context) (Token, error)
+}
+
+// StaticTokenProvider always returns a fixed token (useful in tests).
+type StaticTokenProvider struct {
+	Token Token
+}
+
+func (p StaticTokenProvider) Resolve(context.Context) (Token, error) {
+	return p.Token, nil
+}
+
+// DefaultTokenProvider resolves a gitlab.com token without spawning glab when possible,
+// following glab's precedence:
+//  1. GITLAB_TOKEN
+//  2. GITLAB_ACCESS_TOKEN
+//  3. OAUTH_TOKEN
+//  4. glab-cli/config.yml ($GLAB_CONFIG_DIR, $XDG_CONFIG_HOME, or $HOME/.config)
+//  5. Cached one-time fallback: `glab auth status -t --hostname gitlab.com`
+type DefaultTokenProvider struct {
+	getenv        func(string) string
+	readFile      func(string) ([]byte, error)
+	runGlabStatus func(ctx context.Context) (string, error)
+
+	mu       sync.Mutex
+	resolved bool
+	cached   Token
+}
+
+func NewDefaultTokenProvider(getenv func(string) string) *DefaultTokenProvider {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	return &DefaultTokenProvider{
+		getenv:        getenv,
+		readFile:      os.ReadFile,
+		runGlabStatus: defaultRunGlabStatus,
+	}
+}
+
+func (p *DefaultTokenProvider) Resolve(ctx context.Context) (Token, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.resolved {
+		return p.cached, nil
+	}
+
+	tok := p.resolveUncached(ctx)
+	if tok.Value != "" {
+		p.cached = tok
+		p.resolved = true
+	}
+	return tok, nil
+}
+
+// Invalidate clears any cached token so the next Resolve re-reads env/config/glab.
+func (p *DefaultTokenProvider) Invalidate() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.resolved = false
+	p.cached = Token{}
+}
+
+func (p *DefaultTokenProvider) resolveUncached(ctx context.Context) Token {
+	if v := p.getenv("GITLAB_TOKEN"); v != "" {
+		return Token{Value: v}
+	}
+	if v := p.getenv("GITLAB_ACCESS_TOKEN"); v != "" {
+		return Token{Value: v}
+	}
+	if v := p.getenv("OAUTH_TOKEN"); v != "" {
+		return Token{Value: v}
+	}
+
+	for _, path := range p.configPaths() {
+		data, err := p.readFile(path)
+		if err != nil {
+			continue
+		}
+		if tok, ok := parseGlabConfigYAML(string(data), "gitlab.com"); ok {
+			return tok
+		}
+	}
+
+	out, err := p.runGlabStatus(ctx)
+	if err == nil {
+		if val, ok := parseGlabAuthStatusToken(out); ok {
+			return Token{Value: val}
+		}
+	}
+	return Token{}
+}
+
+func (p *DefaultTokenProvider) configPaths() []string {
+	var paths []string
+	if dir := p.getenv("GLAB_CONFIG_DIR"); dir != "" {
+		paths = append(paths, filepath.Join(dir, "config.yml"))
+	}
+	if xdg := p.getenv("XDG_CONFIG_HOME"); xdg != "" {
+		paths = append(paths, filepath.Join(xdg, "glab-cli", "config.yml"))
+	}
+	if home := p.getenv("HOME"); home != "" {
+		paths = append(paths, filepath.Join(home, ".config", "glab-cli", "config.yml"))
+	}
+	return paths
+}
+
+func defaultRunGlabStatus(ctx context.Context) (string, error) {
+	tctx, cancel := context.WithTimeout(ctx, glabStatusTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(tctx, "glab", "auth", "status", "-t", "--hostname", "gitlab.com")
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// parseGlabConfigYAML extracts hosts.<targetHost>.token using a minimal
+// stdlib line parser (avoiding any external YAML dependency).
+func parseGlabConfigYAML(content, targetHost string) (Token, bool) {
+	var (
+		inHosts          bool
+		hostsChildIndent = -1
+		inTargetHost     bool
+		tokenVal         string
+	)
+
+	lines := strings.Split(content, "\n")
+	for _, rawLine := range lines {
+		line := strings.TrimRight(rawLine, "\r")
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		indent := countLeadingSpaces(line)
+
+		if indent == 0 {
+			key, _, ok := splitYAMLKeyValue(trimmed)
+			inHosts = ok && unquoteYAML(key) == "hosts"
+			hostsChildIndent = -1
+			inTargetHost = false
+			continue
+		}
+		if !inHosts {
+			continue
+		}
+		if hostsChildIndent == -1 {
+			hostsChildIndent = indent
+		}
+		if indent == hostsChildIndent {
+			key, _, ok := splitYAMLKeyValue(trimmed)
+			inTargetHost = ok && unquoteYAML(key) == targetHost
+			continue
+		}
+		if indent < hostsChildIndent {
+			inHosts = false
+			inTargetHost = false
+			continue
+		}
+		if !inTargetHost {
+			continue
+		}
+
+		key, val, ok := splitYAMLKeyValue(trimmed)
+		if !ok {
+			continue
+		}
+		val = unquoteYAML(stripYAMLComment(val))
+		if unquoteYAML(key) == "token" && !isEmptyOrRedactedToken(val) {
+			tokenVal = val
+		}
+	}
+
+	if tokenVal == "" {
+		return Token{}, false
+	}
+	return Token{Value: tokenVal}, true
+}
+
+func countLeadingSpaces(s string) int {
+	n := 0
+	for n < len(s) && s[n] == ' ' {
+		n++
+	}
+	return n
+}
+
+func splitYAMLKeyValue(line string) (key, val string, ok bool) {
+	// Respect quotes around keys like "gitlab.com":
+	if len(line) > 0 && (line[0] == '"' || line[0] == '\'') {
+		q := line[0]
+		end := strings.IndexByte(line[1:], q)
+		if end == -1 {
+			return "", "", false
+		}
+		rest := line[end+2:]
+		colon := strings.IndexByte(rest, ':')
+		if colon == -1 {
+			return "", "", false
+		}
+		return strings.TrimSpace(line[:end+2]), strings.TrimSpace(rest[colon+1:]), true
+	}
+	k, v, found := strings.Cut(line, ":")
+	if !found {
+		return "", "", false
+	}
+	return strings.TrimSpace(k), strings.TrimSpace(v), true
+}
+
+func stripYAMLComment(val string) string {
+	inSingle := false
+	inDouble := false
+	for i := 0; i < len(val); i++ {
+		switch val[i] {
+		case '\'':
+			if !inDouble {
+				inSingle = !inSingle
+			}
+		case '"':
+			if !inSingle {
+				inDouble = !inDouble
+			}
+		case '#':
+			if !inSingle && !inDouble && (i == 0 || val[i-1] == ' ' || val[i-1] == '\t') {
+				return strings.TrimSpace(val[:i])
+			}
+		}
+	}
+	return strings.TrimSpace(val)
+}
+
+func unquoteYAML(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) >= 2 {
+		if (s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'') {
+			return s[1 : len(s)-1]
+		}
+	}
+	return s
+}
+
+func isEmptyOrRedactedToken(val string) bool {
+	if val == "" || val == "null" || val == "~" || strings.EqualFold(val, "<redacted>") {
+		return true
+	}
+	allStars := true
+	for i := 0; i < len(val); i++ {
+		if val[i] != '*' {
+			allStars = false
+			break
+		}
+	}
+	return allStars
+}
+
+func parseGlabAuthStatusToken(output string) (string, bool) {
+	for _, rawLine := range strings.Split(output, "\n") {
+		line := strings.TrimSpace(rawLine)
+		_, after, ok := strings.Cut(line, "Token:")
+		if !ok {
+			continue
+		}
+		val := strings.TrimSpace(after)
+		fields := strings.Fields(val)
+		if len(fields) == 0 {
+			continue
+		}
+		candidate := fields[0]
+		if isEmptyOrRedactedToken(candidate) || strings.EqualFold(candidate, "not") {
+			continue
+		}
+		return candidate, true
+	}
+	return "", false
+}
