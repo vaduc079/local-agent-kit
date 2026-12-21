@@ -1,55 +1,48 @@
-# local-agent-kit (lak)
+# local-agent-kit (`lak`)
 
-TypeScript 7 + Effect 4 CLI and MCP server that starts CLI agents (claude, codex, pi, agy) in terminal windows and reports their lifecycle. Stateless: every call reads the runtime; the caller keeps ids and the `since` cursor.
+Zero-dependency Go 1.27 CLI and MCP server that starts CLI agents (`claude`, `codex`, `pi`, `agy`) in terminal windows, reports their lifecycle, and inspects/watches GitLab merge requests. Stateless: every call reads the runtime or forge; the caller keeps ids and `since` cursors.
 
 ## Commands
 
-- `pnpm check` before every commit: format, lint, typecheck (`@effect/tsgo`), knip, unit tests. Run `pnpm format` first.
-- Targeted tests: `pnpm test <file>`. `pnpm test:live` uses the real Rex server; `LAK_LIVE_HARNESS=1` also starts real agents and spends model calls: ask first.
-- New unstable Effect module: add it to `allowedUnstableApis` in `tsconfig.json` and say so.
-- Dependencies: pnpm only, exact versions, never bypass `minimumReleaseAge`.
+- `make check` before every commit: `gofmt` check, zero third-party dependency check, `go vet ./...`, `go test -race -count=1 ./...`, stripped build (`dist/lak`), and binary size budget (`<= 12 MiB`).
+- Format code with `make fmt`.
+- Targeted tests: `go test -race -count=1 ./internal/...`.
+- Dependencies: **100% Go standard library only** (`go.mod` must have zero `require` directives).
 
-## Layout and layers
+## Architecture, Tiers & Layer Boundaries
 
-- `src/agent/domain/`: pure functions and schemas; imports only `domain/` and `shared/`.
-- `src/agent/`: `Agents`, `wait`, the `Runtime` and `Harness` interfaces, CLI and MCP tools. Never imports `integrations/`, `app/` or `mcp/`.
-- `src/integrations/<tool>/`: `client.ts` / `RexClient.ts` speak the tool's terms and import only their own folder, `shared/` and npm; `agent-*.ts` adapters implement `agent/` interfaces on their own folder's client. No cross-integration imports.
-- `src/app/layers.ts` is the only place that joins `agent/` and `integrations/`.
-- File names: PascalCase only when the file exports a binding with exactly that name; otherwise kebab-case.
-- Lint enforces the layer and file-name rules; fix the import, don't disable the rule.
+- **Tier 1 (in-core Go stdlib):** `agent`, `mr`, `mcp`, `ext` compiled into one stripped binary (`dist/lak`).
+- **Tier 2 (`lak-<ext>` sub-binaries):** Isolated external executables discovered in `<dir-of-lak>`, `~/.local/libexec/lak/`, and `$PATH`, dispatched via `syscall.Exec` with mtime+size cached `--lak-manifest` discovery so `lak --help` stays sub-millisecond.
+- **Package boundaries** (enforced automatically by `internal/app/architecture_test.go`):
+  - `internal/shared/`, `internal/ext/`: stdlib only.
+  - `internal/agent/domain/`, `internal/mr/domain/`: pure domain logic; imports ONLY stdlib and `internal/shared`.
+  - `internal/agent/`, `internal/mr/`: services and ports (`Runtime`, `Harness`, `Forge`). Never import `internal/integrations/*`, `internal/app`, `internal/cli`, or `internal/mcp`.
+  - `internal/integrations/<tool>/`: tool-specific adapters (`rex` with `//go:embed *.lua` 1-spawn commands, `gitlab` direct HTTP/2 client, `claude`/`codex`/`pi`/`antigravity` harnesses). No cross-integration imports; never import `internal/app`, `internal/cli`, or `internal/mcp`.
+  - `internal/cli/`, `internal/mcp/`: transport adapters. Never import `internal/integrations/*` or `internal/app`.
+  - `internal/app/wiring.go`: sole integration wiring point joining integrations, services, CLI, MCP, and extensions.
+  - `cmd/lak/main.go`: signal-aware (`SIGINT`, `SIGTERM`) entrypoint calling `app.Run`.
 
-## Code principles
+## Performance & Wire Budgets
+
+- Binary size: `dist/lak` `<= 12 MiB` (checked in `make check`).
+- MCP `tools/list`: includes compact structural `outputSchema` for codemode/typed clients, keeps `structuredContent` + `content[0].text` + `isError` on `tools/call`, and enforces `<= 6,144 B` serialized `tools/list` payload in `internal/mcp/mcp_test.go`.
+- Rex: 1 subprocess spawn per verb (`new`, `inspect`, `close`, `send`, `wait`), bounded 8 KiB stderr ring buffer.
+- GitLab: direct HTTP/2 GraphQL + REST, parallel notes/discussions pagination, concurrency-8 batched + 1024-entry LRU `commitParents`.
+
+## Code Principles
 
 - Write code a reader can follow top to bottom. Happy path first; use early returns instead of nesting.
-- Keep logic in one function unless a part is reused or names a real concept: no helper or abstraction with one caller. Small duplication is fine.
-- Name complex conditions with a variable.
-- Pick the simplest change that fully solves the problem. No speculative options, layers or compatibility paths.
-- Validate unknown input once, at the boundary that owns it, then pass typed values inward. Don't recheck what a schema or type guarantees.
-- No `any` in `src/`. Avoid `try/catch`; let Effect carry failures. Rely on inference; annotate exports.
+- Keep logic in one function unless a part is reused or names a real concept: no helper or abstraction with one caller.
+- Validate unknown input once, at the boundary that owns it, then pass typed values inward.
 - Comment only why: constraints and surprises.
+- Never HTML-escape JSON output (`enc.SetEscapeHTML(false)`) so `<text>`, `<id>`, and URLs match JSON wire parity.
+- Required JSON slices must be non-nil (`[]T{}`) so they marshal as `[]`, never `null`.
 
-## Effect
+## Caller-Facing Behaviour
 
-- Sequential effect code uses `Effect.gen` with `yield*`.
-- A service is a `Context.Service` class keyed `"lak/<path>/<Name>"`, built with `Layer.effect` or `Layer.succeed`; code reads it with `yield* Name`.
-- Expected failures are `Data.TaggedError` classes. Integrations map their own errors to `AgentError` before they reach `agent/`.
-- Decode external input with `Schema` at the edge: CLI arguments, MCP arguments, Rex output.
-- Run effects only at the entry point (`NodeRuntime.runMain` in `bin.ts`). Never call `Effect.run*` inside Effect code.
-- Durations use `Clock.monotonicTimeNanos`; timestamps come from `nowMicros` in `shared/time.ts` and stay canonical UTC. No `Date`, timers or `Math.random` in `src/` (the typecheck rejects them).
-- Write new option types inline with `readonly` fields. An optional field that may hold `undefined` is `readonly x?: T | undefined` (`exactOptionalPropertyTypes` is on).
-
-## Caller-facing behaviour
-
-- A caller value passed to an external CLI as a positional goes after `--`. A required option value (`--model <value>`) stays an option value. A positional that must come before `--` (the window label) has a schema that rejects a leading dash. Add a dash-leading case to the test.
-- Caller-facing text (tool descriptions, instructions, schema descriptions, CLI help, hints) is runtime-neutral: say "terminal window", not "Rex". The one exception is `HINTS.rexUnreachable`, which names the server the caller must start. Hints are suggestions and all live in `HINTS` in `next-steps.ts`.
-
-## Tests
-
-- Use `it.effect` for new Effect tests and `TestClock` for time. `expect` is the house assertion style.
-- Test through the shipped wiring (`rootCommand`, `appLayer`, real `Agents` with fakes from `test/support/`), not a test-only copy. A test must fail when the change is reverted.
-- Compare parsed values, not formatted strings; don't pin whitespace.
-- One test per behaviour; no duplicate cases.
-- Live tests may create sessions on the running Rex server and must clean them up. They stop or remove only servers they started.
+- Exit codes: `0` (success/help/version), `1` (domain/runtime/forge errors), `2` (`INVALID_ARGUMENT`), `3` (`agent wait` or `mr watch` `timed_out` with JSON on stdout), `4` (`RUNTIME_UNAVAILABLE` / `FORGE_UNAVAILABLE`).
+- CLI `agent` verbs parse flag/argument syntax first, then check `REX_BLOCK` (`DetectRuntime`) before reading stdin or validating domain values; MCP `agent_*` tools check `REX_BLOCK` before decoding arguments. `mr` CLI commands and MCP `mr_inspect` work without `REX_BLOCK`.
+- Caller-facing text (tool descriptions, instructions, CLI help, hints) stays runtime-neutral ("terminal window", not "Rex"), except `RUNTIME_UNAVAILABLE` hint naming the Rex server.
 
 ## Docs
 

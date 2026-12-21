@@ -1,5 +1,5 @@
-node_modules
-dist
-coverage
+bin/
+dist/
+coverage.out
 .env*
 !.env.example
