@@ -4,11 +4,69 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
+	"strings"
 
 	agentdomain "github.com/vaduc079/local-agent-kit/internal/agent/domain"
 	mrdomain "github.com/vaduc079/local-agent-kit/internal/mr/domain"
 	"github.com/vaduc079/local-agent-kit/internal/shared"
 )
+
+const (
+	ansiReset    = "\x1b[0m"
+	ansiBold     = "\x1b[1m"
+	ansiCyan     = "\x1b[36m"
+	ansiBoldCyan = "\x1b[1;36m"
+)
+
+func shouldUseColor(w io.Writer, env func(string) string) bool {
+	if env("NO_COLOR") != "" || env("TERM") == "dumb" {
+		return false
+	}
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	return fi.Mode()&os.ModeCharDevice != 0
+}
+
+func formatHelp(text string, color bool) string {
+	if !color {
+		return text
+	}
+
+	lines := strings.Split(text, "\n")
+	section := ""
+	for i, line := range lines {
+		if i == 0 && line != "" {
+			lines[i] = ansiBold + line + ansiReset
+			continue
+		}
+		switch line {
+		case "Usage:", "Commands:", "Extensions:", "Flags:", "Arguments:":
+			section = line
+			lines[i] = ansiBoldCyan + line + ansiReset
+			continue
+		}
+		if line == "" {
+			section = ""
+			continue
+		}
+		if strings.HasPrefix(line, "  ") && (section == "Commands:" || section == "Extensions:" || section == "Flags:" || section == "Arguments:") {
+			rest := line[2:]
+			if sep := strings.Index(rest, "  "); sep > 0 {
+				lines[i] = "  " + ansiCyan + rest[:sep] + ansiReset + rest[sep:]
+			} else {
+				lines[i] = "  " + ansiCyan + rest + ansiReset
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
+}
 
 func writeJSON(w io.Writer, v any) {
 	enc := json.NewEncoder(w)

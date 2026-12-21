@@ -581,23 +581,11 @@ func (c *Client) CommitParents(ctx context.Context, project, sha string) ([]stri
 		return out, nil
 	}
 
-	tok, err := c.requireToken(ctx)
-	if err != nil {
-		return nil, err
-	}
-
 	escapedProject := url.PathEscape(project)
 	escapedSHA := url.PathEscape(sha)
 	rawURL := c.baseURL + "/api/v4/projects/" + escapedProject + "/repository/commits/" + escapedSHA
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return nil, &GitLabError{Kind: KindFailed, Message: err.Error()}
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Authorization", "Bearer "+tok.Value)
-
-	body, _, err := c.doHTTP(req)
+	body, _, err := c.doAuthedRequest(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		if ge, ok := err.(*GitLabError); ok && ge.Kind == KindNotFound {
 			c.cache.Set(cacheKey, commitCacheEntry{notFound: true})
@@ -623,11 +611,6 @@ func (c *Client) CommitParents(ctx context.Context, project, sha string) ([]stri
 }
 
 func (c *Client) graphql(ctx context.Context, what, query string, variables map[string]string, dst any) error {
-	tok, err := c.requireToken(ctx)
-	if err != nil {
-		return err
-	}
-
 	reqBody, err := json.Marshal(struct {
 		Query     string            `json:"query"`
 		Variables map[string]string `json:"variables"`
@@ -639,15 +622,7 @@ func (c *Client) graphql(ctx context.Context, what, query string, variables map[
 		return &GitLabError{Kind: KindFailed, Message: err.Error()}
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/api/graphql", bytes.NewReader(reqBody))
-	if err != nil {
-		return &GitLabError{Kind: KindFailed, Message: err.Error()}
-	}
-	req.Header.Set("Authorization", "Bearer "+tok.Value)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-
-	body, statusCode, err := c.doHTTP(req)
+	body, statusCode, err := c.doAuthedRequest(ctx, http.MethodPost, c.baseURL+"/api/graphql", reqBody)
 	if err != nil {
 		return err
 	}
@@ -701,6 +676,47 @@ func (c *Client) requireToken(ctx context.Context) (Token, error) {
 	return tok, nil
 }
 
+func (c *Client) doAuthedRequest(ctx context.Context, method, rawURL string, reqBody []byte) ([]byte, int, error) {
+	tok, err := c.requireToken(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	body, statusCode, err := c.sendJSONRequest(ctx, method, rawURL, reqBody, tok.Value)
+	if statusCode != http.StatusUnauthorized {
+		return body, statusCode, err
+	}
+
+	fresh, ok := c.refreshToken(ctx, tok.Value)
+	if !ok {
+		c.invalidateToken()
+		return nil, statusCode, err
+	}
+
+	body, statusCode, err = c.sendJSONRequest(ctx, method, rawURL, reqBody, fresh.Value)
+	if statusCode == http.StatusUnauthorized {
+		c.invalidateToken()
+	}
+	return body, statusCode, err
+}
+
+func (c *Client) sendJSONRequest(ctx context.Context, method, rawURL string, reqBody []byte, token string) ([]byte, int, error) {
+	var bodyReader io.Reader
+	if reqBody != nil {
+		bodyReader = bytes.NewReader(reqBody)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, bodyReader)
+	if err != nil {
+		return nil, 0, &GitLabError{Kind: KindFailed, Message: err.Error()}
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	if reqBody != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	return c.doHTTP(req)
+}
+
 func (c *Client) doHTTP(req *http.Request) ([]byte, int, error) {
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -725,9 +741,6 @@ func (c *Client) doHTTP(req *http.Request) ([]byte, int, error) {
 	anonymousThrottle := resp.StatusCode == http.StatusTooManyRequests &&
 		strings.EqualFold(rateLimitName, AnonymousThrottle)
 	if resp.StatusCode == http.StatusUnauthorized || anonymousThrottle {
-		if resp.StatusCode == http.StatusUnauthorized {
-			c.invalidateToken()
-		}
 		return nil, resp.StatusCode, &GitLabError{Kind: KindUnavailable, Message: NotLoggedInMessage + " " + detail}
 	}
 	if resp.StatusCode == http.StatusNotFound {
@@ -789,6 +802,15 @@ func (c *Client) invalidateToken() {
 	if inv, ok := c.tokens.(interface{ Invalidate() }); ok {
 		inv.Invalidate()
 	}
+}
+
+func (c *Client) refreshToken(ctx context.Context, failedToken string) (Token, bool) {
+	if r, ok := c.tokens.(interface {
+		Refresh(context.Context, string) (Token, bool)
+	}); ok {
+		return r.Refresh(ctx, failedToken)
+	}
+	return Token{}, false
 }
 
 func validateTimestampFields(createdAt string, lastEditedAt, resolvedAt *string) error {

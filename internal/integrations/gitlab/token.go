@@ -2,6 +2,7 @@ package gitlab
 
 import (
 	"context"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -38,10 +39,11 @@ func (p StaticTokenProvider) Resolve(context.Context) (Token, error) {
 //  4. glab-cli/config.yml ($GLAB_CONFIG_DIR, $XDG_CONFIG_HOME, os.UserConfigDir, or $HOME/.config)
 //  5. Cached one-time fallback: `glab auth status -t --hostname gitlab.com`
 type DefaultTokenProvider struct {
-	getenv        func(string) string
-	userConfigDir func() (string, error)
-	readFile      func(string) ([]byte, error)
-	runGlabStatus func(ctx context.Context) (string, error)
+	getenv         func(string) string
+	userConfigDir  func() (string, error)
+	readFile       func(string) ([]byte, error)
+	runGlabStatus  func(ctx context.Context) (string, error)
+	runGlabRefresh func(ctx context.Context) error
 
 	mu       sync.Mutex
 	resolved bool
@@ -53,10 +55,11 @@ func NewDefaultTokenProvider(getenv func(string) string) *DefaultTokenProvider {
 		getenv = os.Getenv
 	}
 	return &DefaultTokenProvider{
-		getenv:        getenv,
-		userConfigDir: os.UserConfigDir,
-		readFile:      os.ReadFile,
-		runGlabStatus: defaultRunGlabStatus,
+		getenv:         getenv,
+		userConfigDir:  os.UserConfigDir,
+		readFile:       os.ReadFile,
+		runGlabStatus:  defaultRunGlabStatus,
+		runGlabRefresh: defaultRunGlabRefresh,
 	}
 }
 
@@ -83,14 +86,50 @@ func (p *DefaultTokenProvider) Invalidate() {
 	p.cached = Token{}
 }
 
-func (p *DefaultTokenProvider) resolveUncached(ctx context.Context) Token {
+// Refresh triggers glab's OAuth2 refresh flow after an HTTP 401 and re-resolves
+// the token. Concurrent callers coalesce under p.mu so glab is only spawned once.
+func (p *DefaultTokenProvider) Refresh(ctx context.Context, failedToken string) (Token, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if p.envToken() != "" {
+		return Token{}, false
+	}
+	if p.resolved && p.cached.Value != "" && p.cached.Value != failedToken {
+		return p.cached, true
+	}
+
+	p.resolved = false
+	p.cached = Token{}
+
+	if p.runGlabRefresh == nil {
+		return Token{}, false
+	}
+	if err := p.runGlabRefresh(ctx); err != nil {
+		return Token{}, false
+	}
+
+	tok := p.resolveUncached(ctx)
+	if tok.Value == "" || tok.Value == failedToken {
+		return Token{}, false
+	}
+	p.cached = tok
+	p.resolved = true
+	return tok, true
+}
+
+func (p *DefaultTokenProvider) envToken() string {
 	if v := p.getenv("GITLAB_TOKEN"); v != "" {
-		return Token{Value: v}
+		return v
 	}
 	if v := p.getenv("GITLAB_ACCESS_TOKEN"); v != "" {
-		return Token{Value: v}
+		return v
 	}
-	if v := p.getenv("OAUTH_TOKEN"); v != "" {
+	return p.getenv("OAUTH_TOKEN")
+}
+
+func (p *DefaultTokenProvider) resolveUncached(ctx context.Context) Token {
+	if v := p.envToken(); v != "" {
 		return Token{Value: v}
 	}
 
@@ -146,6 +185,15 @@ func defaultRunGlabStatus(ctx context.Context) (string, error) {
 	cmd := exec.CommandContext(tctx, "glab", "auth", "status", "-t", "--hostname", "gitlab.com")
 	out, err := cmd.CombinedOutput()
 	return string(out), err
+}
+
+func defaultRunGlabRefresh(ctx context.Context) error {
+	tctx, cancel := context.WithTimeout(ctx, glabStatusTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(tctx, "glab", "api", "/user", "--hostname", "gitlab.com")
+	cmd.Stdout = io.Discard
+	cmd.Stderr = io.Discard
+	return cmd.Run()
 }
 
 // parseGlabConfigYAML extracts hosts.<targetHost>.token using a minimal

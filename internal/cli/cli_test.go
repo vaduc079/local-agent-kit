@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -702,4 +704,128 @@ func TestAgentSyntaxErrorsBeforeDetectRuntime(t *testing.T) {
 			t.Fatalf("args=%v stderr=%s", args, h.stderr.String())
 		}
 	}
+}
+
+var ansiRe = regexp.MustCompile(`\x1b\[[0-9;]*m`)
+
+func TestHelpColorFormatting(t *testing.T) {
+	t.Run("non-TTY stdout emits zero ANSI sequences across all help commands", func(t *testing.T) {
+		commands := [][]string{
+			{"--help"},
+			{"agent", "--help"},
+			{"agent", "new", "--help"},
+			{"agent", "send", "--help"},
+			{"agent", "wait", "--help"},
+			{"agent", "inspect", "--help"},
+			{"agent", "close", "--help"},
+			{"mr", "--help"},
+			{"mr", "inspect", "--help"},
+			{"mr", "watch", "--help"},
+			{"mcp", "--help"},
+		}
+		for _, args := range commands {
+			h := newTestApp(map[string]string{"TERM": "xterm-256color"}, nil, nil, nil)
+			h.app.extDiscover = func() []ext.Extension {
+				return []ext.Extension{
+					{Name: "browser", Description: "Control browser"},
+					{Name: "bare"},
+				}
+			}
+			code := h.app.Run(context.Background(), args)
+			if code != 0 || h.stderr.Len() != 0 {
+				t.Fatalf("args=%v code=%d stderr=%q", args, code, h.stderr.String())
+			}
+			if strings.Contains(h.stdout.String(), "\x1b[") {
+				t.Fatalf("args=%v emitted ANSI escapes on non-TTY: %q", args, h.stdout.String())
+			}
+		}
+	})
+
+	t.Run("colored help emits ANSI codes and preserves exact text when stripped", func(t *testing.T) {
+		h := newTestApp(nil, nil, nil, nil)
+		h.app.extDiscover = func() []ext.Extension {
+			return []ext.Extension{
+				{Name: "browser", Description: "Control browser"},
+				{Name: "bare"},
+			}
+		}
+		h.app.Run(context.Background(), []string{"--help"})
+		rootPlain := h.stdout.String()
+
+		samples := []string{
+			rootPlain,
+			agentHelp,
+			agentNewHelp,
+			agentSendHelp,
+			agentWaitHelp,
+			agentInspectHelp,
+			agentCloseHelp,
+			mrHelp,
+			mrInspectHelp,
+			mrWatchHelp,
+			mcpHelp,
+		}
+		for i, plain := range samples {
+			if got := formatHelp(plain, false); got != plain {
+				t.Fatalf("sample %d: formatHelp(false) altered text", i)
+			}
+			colored := formatHelp(plain, true)
+			if !strings.Contains(colored, "\x1b[") {
+				t.Fatalf("sample %d: formatHelp(true) emitted no ANSI codes", i)
+			}
+			if stripped := ansiRe.ReplaceAllString(colored, ""); stripped != plain {
+				t.Fatalf("sample %d: stripped colored help differs from plain:\ngot:  %q\nwant: %q", i, stripped, plain)
+			}
+		}
+	})
+
+	t.Run("shouldUseColor respects TTY, NO_COLOR, and TERM=dumb", func(t *testing.T) {
+		var buf bytes.Buffer
+		if shouldUseColor(&buf, func(string) string { return "" }) {
+			t.Fatal("bytes.Buffer should not use color")
+		}
+
+		tmpFile, err := os.CreateTemp(t.TempDir(), "not-tty-*")
+		if err != nil {
+			t.Fatalf("CreateTemp: %v", err)
+		}
+		defer tmpFile.Close()
+		if shouldUseColor(tmpFile, func(string) string { return "" }) {
+			t.Fatal("regular file should not use color")
+		}
+
+		// /dev/null is a character device (ModeCharDevice), so it exercises the env gates deterministically.
+		devNull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+		if err != nil {
+			t.Skipf("cannot open %s: %v", os.DevNull, err)
+		}
+		defer devNull.Close()
+
+		if !shouldUseColor(devNull, func(k string) string {
+			if k == "TERM" {
+				return "xterm-256color"
+			}
+			return ""
+		}) {
+			t.Fatal("expected color enabled for char device with TERM=xterm-256color")
+		}
+
+		if shouldUseColor(devNull, func(k string) string {
+			if k == "NO_COLOR" {
+				return "1"
+			}
+			return ""
+		}) {
+			t.Fatal("NO_COLOR=1 must disable color")
+		}
+
+		if shouldUseColor(devNull, func(k string) string {
+			if k == "TERM" {
+				return "dumb"
+			}
+			return ""
+		}) {
+			t.Fatal("TERM=dumb must disable color")
+		}
+	})
 }

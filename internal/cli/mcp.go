@@ -3,12 +3,11 @@ package cli
 import (
 	"context"
 	"fmt"
-	"io"
 )
 
 func (a *App) runMCP(ctx context.Context, args []string) int {
 	if hasHelpFlag(args, nil) {
-		_, _ = io.WriteString(a.stdout, mcpHelp)
+		a.writeHelp(mcpHelp)
 		return 0
 	}
 	if len(args) > 0 {

@@ -145,6 +145,7 @@ hosts:
 		var spawns atomic.Int32
 		p := NewDefaultTokenProvider(func(string) string { return "" })
 		p.readFile = func(string) ([]byte, error) { return nil, errors.New("no file") }
+		p.runGlabRefresh = func(context.Context) error { return errors.New("refresh unavailable") }
 		p.runGlabStatus = func(context.Context) (string, error) {
 			spawns.Add(1)
 			return "gitlab.com\n  ✓ Logged in to gitlab.com as alice\n  ✓ Token: glpat-fallback-123\n", nil
@@ -168,6 +169,7 @@ hosts:
 
 		p := NewDefaultTokenProvider(func(string) string { return "" })
 		p.readFile = func(string) ([]byte, error) { return nil, errors.New("no file") }
+		p.runGlabRefresh = func(context.Context) error { return errors.New("refresh unavailable") }
 		p.runGlabStatus = func(context.Context) (string, error) {
 			spawns.Add(1)
 			v := tokenValue.Load().(string)
@@ -1242,6 +1244,271 @@ func TestPaginationCapsAndNullCursorErrors(t *testing.T) {
 		var mrErr *domain.MrError
 		if !errors.As(err, &mrErr) || mrErr.Code != domain.ErrForgeError || !strings.Contains(mrErr.Message, "no cursor") {
 			t.Fatalf("got %v, want FORGE_ERROR null cursor", err)
+		}
+	})
+}
+
+func TestTokenRefreshAndRetryOn401(t *testing.T) {
+	t.Run("graphql 401 refreshes once and retries once with fresh token", func(t *testing.T) {
+		var tokenValue atomic.Value
+		tokenValue.Store("oauth-stale")
+		var refreshCalls, httpCalls atomic.Int32
+
+		p := NewDefaultTokenProvider(func(string) string { return "" })
+		p.readFile = func(string) ([]byte, error) { return nil, errors.New("no file") }
+		p.runGlabStatus = func(context.Context) (string, error) {
+			return "gitlab.com\n  ✓ Token: " + tokenValue.Load().(string) + "\n", nil
+		}
+		p.runGlabRefresh = func(context.Context) error {
+			refreshCalls.Add(1)
+			tokenValue.Store("oauth-fresh")
+			return nil
+		}
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			httpCalls.Add(1)
+			var req gqlReqPayload
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Query == "" {
+				t.Errorf("missing or invalid GraphQL body on attempt %d: err=%v", httpCalls.Load(), err)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			if r.Header.Get("Authorization") != "Bearer oauth-fresh" {
+				w.WriteHeader(http.StatusUnauthorized)
+				_ = json.NewEncoder(w).Encode(map[string]any{"message": "401 Unauthorized"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(makeMRPayload(nil))
+		}))
+		defer srv.Close()
+
+		forge := NewForge(NewClient(p, WithBaseURL(srv.URL)))
+		snap, err := forge.Read(context.Background(), testRef(t), mr.ReadOptions{})
+		if err != nil || snap == nil || snap.Head != testHead {
+			t.Fatalf("expected success after refresh, got snap=%+v err=%v", snap, err)
+		}
+		if refreshCalls.Load() != 1 {
+			t.Fatalf("refreshCalls = %d, want 1", refreshCalls.Load())
+		}
+		if httpCalls.Load() != 2 {
+			t.Fatalf("httpCalls = %d, want 2 (initial 401 + single retry)", httpCalls.Load())
+		}
+	})
+
+	t.Run("CommitParents 401 refreshes once and retries once with fresh token", func(t *testing.T) {
+		var tokenValue atomic.Value
+		tokenValue.Store("oauth-stale")
+		var refreshCalls, httpCalls atomic.Int32
+
+		p := NewDefaultTokenProvider(func(string) string { return "" })
+		p.readFile = func(string) ([]byte, error) { return nil, errors.New("no file") }
+		p.runGlabStatus = func(context.Context) (string, error) {
+			return "gitlab.com\n  ✓ Token: " + tokenValue.Load().(string) + "\n", nil
+		}
+		p.runGlabRefresh = func(context.Context) error {
+			refreshCalls.Add(1)
+			tokenValue.Store("oauth-fresh")
+			return nil
+		}
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			httpCalls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			if r.Header.Get("Authorization") != "Bearer oauth-fresh" {
+				w.WriteHeader(http.StatusUnauthorized)
+				_ = json.NewEncoder(w).Encode(map[string]any{"message": "401 Unauthorized"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"parent_ids": []string{"parent-1"}})
+		}))
+		defer srv.Close()
+
+		client := NewClient(p, WithBaseURL(srv.URL))
+		parents, err := client.CommitParents(context.Background(), "group/sub/project", "abc123")
+		if err != nil || !slices.Equal(parents, []string{"parent-1"}) {
+			t.Fatalf("got parents=%v err=%v", parents, err)
+		}
+		if refreshCalls.Load() != 1 {
+			t.Fatalf("refreshCalls = %d, want 1", refreshCalls.Load())
+		}
+		if httpCalls.Load() != 2 {
+			t.Fatalf("httpCalls = %d, want 2", httpCalls.Load())
+		}
+	})
+
+	t.Run("401 with env var GITLAB_TOKEN does not run glab refresh", func(t *testing.T) {
+		var refreshCalls, httpCalls atomic.Int32
+		p := NewDefaultTokenProvider(func(k string) string {
+			if k == "GITLAB_TOKEN" {
+				return "bad-env-token"
+			}
+			return ""
+		})
+		p.runGlabRefresh = func(context.Context) error {
+			refreshCalls.Add(1)
+			return nil
+		}
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			httpCalls.Add(1)
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(map[string]any{"message": "401 Unauthorized"})
+		}))
+		defer srv.Close()
+
+		client := NewClient(p, WithBaseURL(srv.URL))
+		_, err := client.CommitParents(context.Background(), "group/project", "abc123")
+		var ge *GitLabError
+		if !errors.As(err, &ge) || ge.Kind != KindUnavailable {
+			t.Fatalf("got err=%v, want KindUnavailable", err)
+		}
+		if refreshCalls.Load() != 0 {
+			t.Fatalf("expected 0 glab refresh calls when GITLAB_TOKEN set, got %d", refreshCalls.Load())
+		}
+		if httpCalls.Load() != 1 {
+			t.Fatalf("expected 1 HTTP call (no retry), got %d", httpCalls.Load())
+		}
+	})
+
+	t.Run("401 stops cleanly after at most 1 refresh and 1 retry", func(t *testing.T) {
+		cases := []struct {
+			name          string
+			refreshErr    error
+			postRefresh   string
+			wantHTTP      int32
+			wantRefreshes int32
+		}{
+			{
+				name:          "retry also returns 401",
+				postRefresh:   "oauth-still-bad",
+				wantHTTP:      2,
+				wantRefreshes: 1,
+			},
+			{
+				name:          "refresh returns same token",
+				postRefresh:   "oauth-stale",
+				wantHTTP:      1,
+				wantRefreshes: 1,
+			},
+			{
+				name:          "refresh fails",
+				refreshErr:    errors.New("glab exited 1"),
+				postRefresh:   "oauth-fresh",
+				wantHTTP:      1,
+				wantRefreshes: 1,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var tokenValue atomic.Value
+				tokenValue.Store("oauth-stale")
+				var refreshCalls, httpCalls atomic.Int32
+
+				p := NewDefaultTokenProvider(func(string) string { return "" })
+				p.readFile = func(string) ([]byte, error) { return nil, errors.New("no file") }
+				p.runGlabStatus = func(context.Context) (string, error) {
+					return "gitlab.com\n  ✓ Token: " + tokenValue.Load().(string) + "\n", nil
+				}
+				p.runGlabRefresh = func(context.Context) error {
+					refreshCalls.Add(1)
+					if tc.refreshErr != nil {
+						return tc.refreshErr
+					}
+					tokenValue.Store(tc.postRefresh)
+					return nil
+				}
+
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					httpCalls.Add(1)
+					w.WriteHeader(http.StatusUnauthorized)
+					_ = json.NewEncoder(w).Encode(map[string]any{"message": "401 Unauthorized"})
+				}))
+				defer srv.Close()
+
+				client := NewClient(p, WithBaseURL(srv.URL))
+				_, err := client.CommitParents(context.Background(), "group/project", "abc123")
+				var ge *GitLabError
+				if !errors.As(err, &ge) || ge.Kind != KindUnavailable {
+					t.Fatalf("got err=%v, want KindUnavailable", err)
+				}
+				if refreshCalls.Load() != tc.wantRefreshes {
+					t.Fatalf("refreshCalls = %d, want %d", refreshCalls.Load(), tc.wantRefreshes)
+				}
+				if httpCalls.Load() != tc.wantHTTP {
+					t.Fatalf("httpCalls = %d, want %d", httpCalls.Load(), tc.wantHTTP)
+				}
+			})
+		}
+	})
+
+	t.Run("concurrent 401s coalesce into a single glab refresh", func(t *testing.T) {
+		const workers = 6
+		var tokenValue atomic.Value
+		tokenValue.Store("oauth-stale")
+		var refreshCalls atomic.Int32
+
+		// Barrier ensures all workers receive their initial 401 before refresh completes.
+		var staleHits atomic.Int32
+		allHitStale := make(chan struct{})
+
+		p := NewDefaultTokenProvider(func(string) string { return "" })
+		p.readFile = func(string) ([]byte, error) { return nil, errors.New("no file") }
+		p.runGlabStatus = func(context.Context) (string, error) {
+			return "gitlab.com\n  ✓ Token: " + tokenValue.Load().(string) + "\n", nil
+		}
+		p.runGlabRefresh = func(context.Context) error {
+			refreshCalls.Add(1)
+			select {
+			case <-allHitStale:
+			case <-time.After(2 * time.Second):
+			}
+			tokenValue.Store("oauth-fresh")
+			return nil
+		}
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.Header.Get("Authorization") != "Bearer oauth-fresh" {
+				if staleHits.Add(1) == workers {
+					close(allHitStale)
+				}
+				w.WriteHeader(http.StatusUnauthorized)
+				_ = json.NewEncoder(w).Encode(map[string]any{"message": "401 Unauthorized"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"parent_ids": []string{"p1"}})
+		}))
+		defer srv.Close()
+
+		client := NewClient(p, WithBaseURL(srv.URL))
+		// Prime cache with oauth-stale so all workers start with the same stale token.
+		if _, err := p.Resolve(context.Background()); err != nil {
+			t.Fatalf("initial Resolve: %v", err)
+		}
+
+		var wg sync.WaitGroup
+		errs := make(chan error, workers)
+		for i := range workers {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				parents, err := client.CommitParents(context.Background(), "group/project", fmt.Sprintf("sha-%d", idx))
+				if err != nil {
+					errs <- err
+					return
+				}
+				if !slices.Equal(parents, []string{"p1"}) {
+					errs <- fmt.Errorf("unexpected parents: %v", parents)
+				}
+			}(i)
+		}
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			t.Fatalf("concurrent CommitParents failed: %v", err)
+		}
+		if refreshCalls.Load() != 1 {
+			t.Fatalf("refreshCalls = %d, want 1 (coalesced)", refreshCalls.Load())
 		}
 	})
 }
