@@ -776,6 +776,17 @@ func TestHelpColorFormatting(t *testing.T) {
 			if stripped := ansiRe.ReplaceAllString(colored, ""); stripped != plain {
 				t.Fatalf("sample %d: stripped colored help differs from plain:\ngot:  %q\nwant: %q", i, stripped, plain)
 			}
+			firstLine, _, _ := strings.Cut(colored, "\n")
+			if strings.Contains(firstLine, "\x1b[") {
+				t.Fatalf("sample %d: first description line should be plain, got %q", i, firstLine)
+			}
+		}
+		coloredRoot := formatHelp(rootPlain, true)
+		for _, hdr := range []string{"Usage:", "Commands:", "Extensions:", "Flags:"} {
+			want := "\x1b[1m" + hdr + "\x1b[0m"
+			if !strings.Contains(coloredRoot, want) {
+				t.Fatalf("colored root help missing bold uncolored header %q", want)
+			}
 		}
 	})
 

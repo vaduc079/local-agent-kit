@@ -13,10 +13,9 @@ import (
 )
 
 const (
-	ansiReset    = "\x1b[0m"
-	ansiBold     = "\x1b[1m"
-	ansiCyan     = "\x1b[36m"
-	ansiBoldCyan = "\x1b[1;36m"
+	ansiReset = "\x1b[0m"
+	ansiBold  = "\x1b[1m"
+	ansiCyan  = "\x1b[36m"
 )
 
 func shouldUseColor(w io.Writer, env func(string) string) bool {
@@ -42,14 +41,10 @@ func formatHelp(text string, color bool) string {
 	lines := strings.Split(text, "\n")
 	section := ""
 	for i, line := range lines {
-		if i == 0 && line != "" {
-			lines[i] = ansiBold + line + ansiReset
-			continue
-		}
 		switch line {
 		case "Usage:", "Commands:", "Extensions:", "Flags:":
 			section = line
-			lines[i] = ansiBoldCyan + line + ansiReset
+			lines[i] = ansiBold + line + ansiReset
 			continue
 		}
 		if line == "" {
