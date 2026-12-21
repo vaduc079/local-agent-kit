@@ -153,7 +153,11 @@ func (a *App) writeRootHelp() {
 	b.WriteString("\nFlags:\n")
 	b.WriteString("  -h, --help     Show help\n")
 	b.WriteString("  --version      Show version\n")
-	_, _ = io.WriteString(a.stdout, b.String())
+	a.writeHelp(b.String())
+}
+
+func (a *App) writeHelp(text string) {
+	_, _ = io.WriteString(a.stdout, formatHelp(text, shouldUseColor(a.stdout, a.env)))
 }
 
 // --- Zero-dep CLI flag parser ---

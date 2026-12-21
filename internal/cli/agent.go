@@ -48,7 +48,7 @@ func (a *App) runAgentNew(ctx context.Context, args []string) int {
 		"cwd":     {},
 	}
 	if hasHelpFlag(args, specs) {
-		_, _ = io.WriteString(a.stdout, agentNewHelp)
+		a.writeHelp(agentNewHelp)
 		return 0
 	}
 
@@ -117,7 +117,7 @@ func (a *App) runAgentSend(ctx context.Context, args []string) int {
 		"submit": {isBool: true},
 	}
 	if hasHelpFlag(args, specs) {
-		_, _ = io.WriteString(a.stdout, agentSendHelp)
+		a.writeHelp(agentSendHelp)
 		return 0
 	}
 
@@ -192,7 +192,7 @@ func (a *App) runAgentWait(ctx context.Context, args []string) int {
 		"timeout": {},
 	}
 	if hasHelpFlag(args, specs) {
-		_, _ = io.WriteString(a.stdout, agentWaitHelp)
+		a.writeHelp(agentWaitHelp)
 		return 0
 	}
 
@@ -245,7 +245,7 @@ func (a *App) runAgentWait(ctx context.Context, args []string) int {
 
 func (a *App) runAgentInspect(ctx context.Context, args []string) int {
 	if hasHelpFlag(args, nil) {
-		_, _ = io.WriteString(a.stdout, agentInspectHelp)
+		a.writeHelp(agentInspectHelp)
 		return 0
 	}
 
@@ -274,7 +274,7 @@ func (a *App) runAgentInspect(ctx context.Context, args []string) int {
 
 func (a *App) runAgentClose(ctx context.Context, args []string) int {
 	if hasHelpFlag(args, nil) {
-		_, _ = io.WriteString(a.stdout, agentCloseHelp)
+		a.writeHelp(agentCloseHelp)
 		return 0
 	}
 
@@ -312,7 +312,7 @@ func stripOneTrailingNewline(s string) string {
 }
 
 func (a *App) writeAgentHelp() {
-	_, _ = io.WriteString(a.stdout, agentHelp)
+	a.writeHelp(agentHelp)
 }
 
 const agentHelp = `Start, message, wait on, inspect and close CLI agents.

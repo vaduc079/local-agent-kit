@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"fmt"
-	"io"
 	"strings"
 
 	"github.com/vaduc079/local-agent-kit/internal/mr"
@@ -13,7 +12,7 @@ import (
 
 func (a *App) runMR(ctx context.Context, args []string) int {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
-		_, _ = io.WriteString(a.stdout, mrHelp)
+		a.writeHelp(mrHelp)
 		return 0
 	}
 
@@ -34,7 +33,7 @@ func (a *App) runMR(ctx context.Context, args []string) int {
 
 func (a *App) runMRInspect(ctx context.Context, args []string) int {
 	if hasHelpFlag(args, nil) {
-		_, _ = io.WriteString(a.stdout, mrInspectHelp)
+		a.writeHelp(mrInspectHelp)
 		return 0
 	}
 
@@ -69,7 +68,7 @@ func (a *App) runMRWatch(ctx context.Context, args []string) int {
 		"interval": {},
 	}
 	if hasHelpFlag(args, specs) {
-		_, _ = io.WriteString(a.stdout, mrWatchHelp)
+		a.writeHelp(mrWatchHelp)
 		return 0
 	}
 
