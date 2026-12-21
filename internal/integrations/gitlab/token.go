@@ -308,14 +308,11 @@ func parseGlabAuthStatusToken(output string) (string, bool) {
 			if tail, hasColon := strings.CutPrefix(afterFound, ":"); hasColon {
 				after = tail
 			} else if strings.HasPrefix(afterFound, " ") {
-				// Match ": " first so drive-letter colons in Windows paths (e.g. C:\...) do not split early.
-				if idx := strings.Index(afterFound, ": "); idx != -1 {
-					after = afterFound[idx+2:]
-				} else if idx := strings.LastIndexByte(afterFound, ':'); idx != -1 {
-					after = afterFound[idx+1:]
-				} else {
+				_, tail, hasColon := strings.Cut(afterFound, ":")
+				if !hasColon {
 					continue
 				}
+				after = tail
 			} else {
 				continue
 			}

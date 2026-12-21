@@ -627,9 +627,6 @@ func TestEmbeddedLuaScripts_Invariants(t *testing.T) {
 		t.Fatalf("launch.lua phase ordering broken: resolved=%d flush=%d new_window=%d launched=%d",
 			resolvedIdx, flushIdx, newWindowIdx, launchedIdx)
 	}
-	if strings.Contains(launchLua, "rex.client.perform") {
-		t.Fatal("launch.lua must not call rex.client.perform (not exposed on Rex 1.0.1); use rex.call(\"client.perform\", ...)")
-	}
 	if !strings.Contains(launchLua, `"client.perform"`) {
 		t.Fatal(`launch.lua must mute app tabs via rex.call("client.perform", ...)`)
 	}

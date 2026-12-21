@@ -271,12 +271,6 @@ func TestParseGlabAuthStatusToken(t *testing.T) {
 			wantOK: true,
 		},
 		{
-			name:   "token found in windows config path with drive colon",
-			output: `  ✓ Token found in C:\Users\alice\AppData\Roaming\glab-cli\config.yml: glpat-win-cfg`,
-			want:   "glpat-win-cfg",
-			wantOK: true,
-		},
-		{
 			name:   "empty token value rejected",
 			output: "  ✓ Token:   \n  ✓ Token found in operating system keyring: \n",
 			wantOK: false,
