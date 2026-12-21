@@ -13,9 +13,29 @@ import (
 	"github.com/vaduc079/local-agent-kit/internal/shared"
 )
 
+func runtimeOutputSchema() map[string]any {
+	return map[string]any{
+		"type":     "object",
+		"required": []string{"name", "session", "window", "block"},
+		"properties": map[string]any{
+			"name":    map[string]any{"type": "string", "const": "rex"},
+			"session": map[string]any{"type": "string"},
+			"window":  map[string]any{"type": "string"},
+			"block":   map[string]any{"type": "string"},
+		},
+	}
+}
+
+func stringArraySchema() map[string]any {
+	return map[string]any{
+		"type":  "array",
+		"items": map[string]any{"type": "string"},
+	}
+}
+
 func registeredTools() []toolDefinition {
-	// Decision 4b: omit outputSchema from tools/list and keep descriptions concise
-	// without redundant field docs or additionalProperties noise.
+	// Compact structural outputSchema for codemode/typed clients (root type:"object"
+	// per MCP 2025-06-18+; errors use CallToolResult.isError instead of a union).
 	return []toolDefinition{
 		{
 			Name:        "agent_new",
@@ -53,10 +73,20 @@ func registeredTools() []toolDefinition {
 					},
 				},
 			},
+			OutputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"id", "runtime", "since", "hints"},
+				"properties": map[string]any{
+					"id":      map[string]any{"type": "string"},
+					"runtime": runtimeOutputSchema(),
+					"since":   map[string]any{"type": "string"},
+					"hints":   stringArraySchema(),
+				},
+			},
 		},
 		{
 			Name:        "agent_send",
-			Description: "Type text into an agent's terminal and return since for the next wait. Only one party should type into an agent at a time; read its terminal first when answering a prompt.",
+			Description: "Type text into an agent's terminal (submit: true sends a message; default false types raw to whatever has focus). Only one party should type at a time; read its terminal first when answering a prompt. Returns since for the next wait.",
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"id", "text"},
@@ -68,13 +98,22 @@ func registeredTools() []toolDefinition {
 					"text": map[string]any{
 						"type":        "string",
 						"minLength":   1,
-						"description": "Without submit, typed as is (\\r presses Enter, except text containing \\n is pasted so send \\r separately).",
+						"description": "Without submit, typed as is (\\r presses Enter, except text containing \\n is pasted so type \\r separately).",
 					},
 					"submit": map[string]any{
 						"type":        "boolean",
 						"default":     false,
 						"description": "True: paste and press Enter as one message (refused when blocked or exited). False: type as is with no Enter or state check.",
 					},
+				},
+			},
+			OutputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"id", "since", "hints"},
+				"properties": map[string]any{
+					"id":    map[string]any{"type": "string"},
+					"since": map[string]any{"type": "string"},
+					"hints": stringArraySchema(),
 				},
 			},
 		},
@@ -91,6 +130,27 @@ func registeredTools() []toolDefinition {
 					},
 				},
 			},
+			OutputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"id", "runtime", "state", "state_at", "hints"},
+				"properties": map[string]any{
+					"id":      map[string]any{"type": "string"},
+					"runtime": runtimeOutputSchema(),
+					"state": map[string]any{
+						"type": "string",
+						"enum": []string{"idle", "working", "done", "blocked", "error", "exited", "closed"},
+					},
+					"state_at": map[string]any{"type": []string{"string", "null"}},
+					"kind": map[string]any{
+						"type": "string",
+						"enum": []string{"permission", "question", "auth"},
+					},
+					"exit_code": map[string]any{"type": "integer"},
+					"app":       map[string]any{"type": "string"},
+					"msg":       map[string]any{"type": "string"},
+					"hints":     stringArraySchema(),
+				},
+			},
 		},
 		{
 			Name:        "agent_close",
@@ -103,6 +163,14 @@ func registeredTools() []toolDefinition {
 						"type":      "string",
 						"minLength": 1,
 					},
+				},
+			},
+			OutputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"id", "hints"},
+				"properties": map[string]any{
+					"id":    map[string]any{"type": "string"},
+					"hints": stringArraySchema(),
 				},
 			},
 		},
@@ -118,6 +186,98 @@ func registeredTools() []toolDefinition {
 						"minLength":   1,
 						"description": "https://gitlab.com/<group>/<project>/-/merge_requests/<iid>",
 					},
+				},
+			},
+			OutputSchema: map[string]any{
+				"type": "object",
+				"required": []string{
+					"url", "state", "draft", "head", "merge", "pipeline",
+					"approvals", "unresolved_threads", "since", "hints",
+				},
+				"properties": map[string]any{
+					"url": map[string]any{"type": "string"},
+					"state": map[string]any{
+						"type": "string",
+						"enum": []string{"opened", "closed", "merged", "locked"},
+					},
+					"draft": map[string]any{"type": "boolean"},
+					"head":  map[string]any{"type": "string"},
+					"merge": map[string]any{
+						"type":     "object",
+						"required": []string{"verdict", "reason"},
+						"properties": map[string]any{
+							"verdict": map[string]any{
+								"type": "string",
+								"enum": []string{
+									"READY", "WAITING", "CONFLICTS", "UNRESOLVED_THREADS",
+									"PIPELINE_FAILED", "NOT_MERGEABLE", "MERGED_OR_CLOSED",
+								},
+							},
+							"reason": map[string]any{"type": "string"},
+						},
+					},
+					"pipeline": map[string]any{
+						"anyOf": []any{
+							map[string]any{
+								"type":     "object",
+								"required": []string{"id", "status", "url", "finished_at", "failed_jobs", "downstream"},
+								"properties": map[string]any{
+									"id":          map[string]any{"type": "integer"},
+									"status":      map[string]any{"type": "string"},
+									"url":         map[string]any{"type": "string"},
+									"finished_at": map[string]any{"type": []string{"string", "null"}},
+									"failed_jobs": map[string]any{
+										"type": "array",
+										"items": map[string]any{
+											"type":     "object",
+											"required": []string{"name", "url"},
+											"properties": map[string]any{
+												"name": map[string]any{"type": "string"},
+												"url":  map[string]any{"type": "string"},
+											},
+										},
+									},
+									"downstream": map[string]any{
+										"type": "array",
+										"items": map[string]any{
+											"type":     "object",
+											"required": []string{"job", "status"},
+											"properties": map[string]any{
+												"job":    map[string]any{"type": "string"},
+												"status": map[string]any{"type": "string"},
+											},
+										},
+									},
+								},
+							},
+							map[string]any{"type": "null"},
+						},
+					},
+					"approvals": map[string]any{
+						"type":     "object",
+						"required": []string{"approved", "approvals_left", "approved_by"},
+						"properties": map[string]any{
+							"approved":       map[string]any{"type": "boolean"},
+							"approvals_left": map[string]any{"type": "integer"},
+							"approved_by":    stringArraySchema(),
+						},
+					},
+					"unresolved_threads": map[string]any{
+						"type": "array",
+						"items": map[string]any{
+							"type":     "object",
+							"required": []string{"author", "by_you", "path", "snippet", "url"},
+							"properties": map[string]any{
+								"author":  map[string]any{"type": "string"},
+								"by_you":  map[string]any{"type": "boolean"},
+								"path":    map[string]any{"type": []string{"string", "null"}},
+								"snippet": map[string]any{"type": "string"},
+								"url":     map[string]any{"type": "string"},
+							},
+						},
+					},
+					"since": map[string]any{"type": "string"},
+					"hints": stringArraySchema(),
 				},
 			},
 		},

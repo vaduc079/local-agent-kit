@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -212,6 +215,243 @@ hosts:
 		snap, err := forge.Read(context.Background(), testRef(t), mr.ReadOptions{})
 		if err != nil || snap == nil || snap.Head != testHead {
 			t.Fatalf("expected recovery after 401 invalidation, got snap=%+v err=%v", snap, err)
+		}
+	})
+}
+
+func TestParseGlabAuthStatusToken(t *testing.T) {
+	cases := []struct {
+		name   string
+		output string
+		want   string
+		wantOK bool
+	}{
+		{
+			name:   "classic token line with checkmark",
+			output: "gitlab.com\n  ✓ Logged in to gitlab.com as alice\n  ✓ Token: glpat-classic-123\n",
+			want:   "glpat-classic-123",
+			wantOK: true,
+		},
+		{
+			name:   "plain token line",
+			output: "Token: glpat-plain-123",
+			want:   "glpat-plain-123",
+			wantOK: true,
+		},
+		{
+			name:   "glab 1.140.0 macOS keyring line",
+			output: "  ✓ Token found in operating system keyring: glpat-keyring-123\n",
+			want:   "glpat-keyring-123",
+			wantOK: true,
+		},
+		{
+			name: "glab 1.140.0 full multi-line status output",
+			output: strings.Join([]string{
+				"gitlab.com",
+				"  ✓ Logged in to gitlab.com as alice (/Users/alice/Library/Application Support/glab-cli/config.yml)",
+				"  ✓ Git operations for gitlab.com configured to use ssh protocol.",
+				"  ✓ API calls for gitlab.com are made over https protocol.",
+				"  ✓ REST API Endpoint: https://gitlab.com/api/v4/",
+				"  ✓ GraphQL Endpoint: https://gitlab.com/api/graphql/",
+				"  ✓ Token found in operating system keyring: glpat-full-456",
+			}, "\n"),
+			want:   "glpat-full-456",
+			wantOK: true,
+		},
+		{
+			name:   "token found without location",
+			output: "  ✓ Token found: glpat-found-789\n",
+			want:   "glpat-found-789",
+			wantOK: true,
+		},
+		{
+			name:   "token found in unix config path",
+			output: "  ✓ Token found in /Users/alice/Library/Application Support/glab-cli/config.yml: glpat-unix-cfg\n",
+			want:   "glpat-unix-cfg",
+			wantOK: true,
+		},
+		{
+			name:   "token found in windows config path with drive colon",
+			output: `  ✓ Token found in C:\Users\alice\AppData\Roaming\glab-cli\config.yml: glpat-win-cfg`,
+			want:   "glpat-win-cfg",
+			wantOK: true,
+		},
+		{
+			name:   "empty token value rejected",
+			output: "  ✓ Token:   \n  ✓ Token found in operating system keyring: \n",
+			wantOK: false,
+		},
+		{
+			name:   "redacted token rejected",
+			output: "  ✓ Token: <redacted>\n  ✓ Token found in operating system keyring: <redacted>\n",
+			wantOK: false,
+		},
+		{
+			name:   "asterisk redacted token rejected",
+			output: "  ✓ Token: **************************\n  ✓ Token found in operating system keyring: **************************\n",
+			wantOK: false,
+		},
+		{
+			name:   "not found token rejected",
+			output: "  ✓ Token: not found\n  ✓ Token found: not set\n  x No token found\n  x No token found: run glab auth login\n",
+			wantOK: false,
+		},
+		{
+			name: "unrelated lines not matched",
+			output: strings.Join([]string{
+				"gitlab.com",
+				"  ✓ Logged in to gitlab.com as alice",
+				"  ✓ REST API Endpoint: https://gitlab.com/api/v4/",
+				"  ✓ GraphQL Endpoint: https://gitlab.com/api/graphql/",
+				"  x Token invalid: expired",
+			}, "\n"),
+			wantOK: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := parseGlabAuthStatusToken(tc.output)
+			if ok != tc.wantOK || got != tc.want {
+				t.Fatalf("parseGlabAuthStatusToken() = (%q, %v), want (%q, %v)", got, ok, tc.want, tc.wantOK)
+			}
+		})
+	}
+}
+
+func TestConfigPathsIncludesUserConfigDir(t *testing.T) {
+	ucd, err := os.UserConfigDir()
+	if err != nil || ucd == "" {
+		t.Skipf("os.UserConfigDir unavailable: %v", err)
+	}
+	wantUCDPath := filepath.Join(ucd, "glab-cli", "config.yml")
+	fakeHomePath := filepath.Join("/fake/home", ".config", "glab-cli", "config.yml")
+
+	p := NewDefaultTokenProvider(func(k string) string {
+		if k == "HOME" {
+			return "/fake/home"
+		}
+		return ""
+	})
+	paths := p.configPaths()
+	ucdIdx := slices.Index(paths, wantUCDPath)
+	homeIdx := slices.Index(paths, fakeHomePath)
+	if ucdIdx == -1 {
+		t.Fatalf("configPaths() = %v, missing UserConfigDir path %q", paths, wantUCDPath)
+	}
+	if homeIdx == -1 || ucdIdx >= homeIdx {
+		t.Fatalf("expected UserConfigDir path before HOME/.config in %v", paths)
+	}
+}
+
+func TestConfigPathsOrderAndDeduplication(t *testing.T) {
+	t.Run("full precedence order", func(t *testing.T) {
+		env := map[string]string{
+			"GLAB_CONFIG_DIR": "/custom/glab",
+			"XDG_CONFIG_HOME": "/custom/xdg",
+			"HOME":            "/Users/alice",
+		}
+		p := NewDefaultTokenProvider(func(k string) string { return env[k] })
+		p.userConfigDir = func() (string, error) {
+			return "/Users/alice/Library/Application Support", nil
+		}
+
+		got := p.configPaths()
+		want := []string{
+			filepath.Join("/custom/glab", "config.yml"),
+			filepath.Join("/custom/xdg", "glab-cli", "config.yml"),
+			filepath.Join("/Users/alice/Library/Application Support", "glab-cli", "config.yml"),
+			filepath.Join("/Users/alice", ".config", "glab-cli", "config.yml"),
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("configPaths() = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("deduplicates identical paths across env and UserConfigDir", func(t *testing.T) {
+		env := map[string]string{
+			"GLAB_CONFIG_DIR": "/home/alice/.config/glab-cli/",
+			"XDG_CONFIG_HOME": "/home/alice/.config",
+			"HOME":            "/home/alice",
+		}
+		p := NewDefaultTokenProvider(func(k string) string { return env[k] })
+		p.userConfigDir = func() (string, error) {
+			return "/home/alice/.config", nil
+		}
+
+		var probed []string
+		p.readFile = func(path string) ([]byte, error) {
+			probed = append(probed, path)
+			return nil, errors.New("not found")
+		}
+		p.runGlabStatus = func(context.Context) (string, error) { return "", errors.New("no glab") }
+
+		_, _ = p.Resolve(context.Background())
+		want := []string{filepath.Join("/home/alice/.config", "glab-cli", "config.yml")}
+		if !slices.Equal(probed, want) {
+			t.Fatalf("probed paths = %v, want single deduplicated %v", probed, want)
+		}
+	})
+
+	t.Run("reads macOS Application Support config with zero glab spawns", func(t *testing.T) {
+		var spawns atomic.Int32
+		env := map[string]string{"HOME": "/Users/alice"}
+		p := NewDefaultTokenProvider(func(k string) string { return env[k] })
+		p.userConfigDir = func() (string, error) {
+			return "/Users/alice/Library/Application Support", nil
+		}
+		macConfigPath := filepath.Join("/Users/alice/Library/Application Support", "glab-cli", "config.yml")
+		p.readFile = func(path string) ([]byte, error) {
+			if path == macConfigPath {
+				return []byte("hosts:\n  gitlab.com:\n    token: glpat-macos-cfg\n"), nil
+			}
+			return nil, errors.New("not found")
+		}
+		p.runGlabStatus = func(context.Context) (string, error) {
+			spawns.Add(1)
+			return "", nil
+		}
+
+		tok, err := p.Resolve(context.Background())
+		if err != nil || tok.Value != "glpat-macos-cfg" {
+			t.Fatalf("got %+v err=%v", tok, err)
+		}
+		if spawns.Load() != 0 {
+			t.Fatalf("expected 0 glab spawns, got %d", spawns.Load())
+		}
+	})
+
+	t.Run("userConfigDir error falls through to HOME/.config", func(t *testing.T) {
+		env := map[string]string{"HOME": "/Users/alice"}
+		p := NewDefaultTokenProvider(func(k string) string { return env[k] })
+		p.userConfigDir = func() (string, error) {
+			return "", errors.New("unavailable")
+		}
+		got := p.configPaths()
+		want := []string{filepath.Join("/Users/alice", ".config", "glab-cli", "config.yml")}
+		if !slices.Equal(got, want) {
+			t.Fatalf("configPaths() = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("glab keyring fallback cached to one spawn", func(t *testing.T) {
+		var spawns atomic.Int32
+		p := NewDefaultTokenProvider(func(string) string { return "" })
+		p.userConfigDir = func() (string, error) { return "", errors.New("none") }
+		p.readFile = func(string) ([]byte, error) { return nil, errors.New("no file") }
+		p.runGlabStatus = func(context.Context) (string, error) {
+			spawns.Add(1)
+			return "gitlab.com\n  ✓ Logged in to gitlab.com as alice\n  ✓ Token found in operating system keyring: glpat-keychain-999\n", nil
+		}
+
+		for range 2 {
+			tok, err := p.Resolve(context.Background())
+			if err != nil || tok.Value != "glpat-keychain-999" {
+				t.Fatalf("got %+v err=%v", tok, err)
+			}
+		}
+		if spawns.Load() != 1 {
+			t.Fatalf("expected 1 cached glab spawn, got %d", spawns.Load())
 		}
 	})
 }

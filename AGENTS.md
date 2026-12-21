@@ -25,7 +25,7 @@ Zero-dependency Go 1.27 CLI and MCP server that starts CLI agents (`claude`, `co
 ## Performance & Wire Budgets
 
 - Binary size: `dist/lak` `<= 12 MiB` (checked in `make check`).
-- MCP `tools/list`: omits `outputSchema` (Decision 4b), keeps `structuredContent` + `content[0].text` + `isError` on `tools/call`, and enforces `<= 4,096 B` serialized `tools/list` payload in `internal/mcp/mcp_test.go`.
+- MCP `tools/list`: includes compact structural `outputSchema` for codemode/typed clients, keeps `structuredContent` + `content[0].text` + `isError` on `tools/call`, and enforces `<= 6,144 B` serialized `tools/list` payload in `internal/mcp/mcp_test.go`.
 - Rex: 1 subprocess spawn per verb (`new`, `inspect`, `close`, `send`, `wait`), bounded 8 KiB stderr ring buffer.
 - GitLab: direct HTTP/2 GraphQL + REST, parallel notes/discussions pagination, concurrency-8 batched + 1024-entry LRU `commitParents`.
 

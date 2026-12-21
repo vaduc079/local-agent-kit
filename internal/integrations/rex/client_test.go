@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -616,7 +617,8 @@ func TestClient_WatchBlock_NDJSONEventsErrorsAndClose(t *testing.T) {
 func TestEmbeddedLuaScripts_Invariants(t *testing.T) {
 	t.Parallel()
 
-	// launch.lua: 2-phase resolved+flush before new_window, then launched.
+	// launch.lua: 2-phase resolved+flush before new_window, mute via rex.call("client.perform", ...)
+	// (rex.client.perform does not exist on Rex 1.0.1), then launched.
 	resolvedIdx := strings.Index(launchLua, `phase = "resolved"`)
 	flushIdx := strings.Index(launchLua, `io.stdout:flush()`)
 	newWindowIdx := strings.Index(launchLua, `rex.session.new_window`)
@@ -624,6 +626,21 @@ func TestEmbeddedLuaScripts_Invariants(t *testing.T) {
 	if !(resolvedIdx >= 0 && flushIdx > resolvedIdx && newWindowIdx > flushIdx && launchedIdx > newWindowIdx) {
 		t.Fatalf("launch.lua phase ordering broken: resolved=%d flush=%d new_window=%d launched=%d",
 			resolvedIdx, flushIdx, newWindowIdx, launchedIdx)
+	}
+	if strings.Contains(launchLua, "rex.client.perform") {
+		t.Fatal("launch.lua must not call rex.client.perform (not exposed on Rex 1.0.1); use rex.call(\"client.perform\", ...)")
+	}
+	if !strings.Contains(launchLua, `"client.perform"`) {
+		t.Fatal(`launch.lua must mute app tabs via rex.call("client.perform", ...)`)
+	}
+	for name, script := range map[string]string{
+		"launch.lua":     launchLua,
+		"read-state.lua": readStateLua,
+		"wait-agent.lua": waitAgentLua,
+	} {
+		if strings.Contains(script, "rex.client.") {
+			t.Fatalf("%s must not reference non-existent rex.client.* helpers", name)
+		}
 	}
 
 	// read-state.lua: exact trailing error_code pattern, attach vs block gone distinction, view.windows lookup.
@@ -656,5 +673,112 @@ func TestEmbeddedLuaScripts_Invariants(t *testing.T) {
 		if idx < 0 || idx > readCallIdx {
 			t.Fatalf("wait-agent.lua handler %s must be registered before read() (idx=%d, read=%d)", ev, idx, readCallIdx)
 		}
+	}
+}
+
+func TestLaunchLua_MutesViaRexCallAndIgnoresMuteErrors(t *testing.T) {
+	t.Parallel()
+
+	luaBin, err := exec.LookPath("luajit")
+	if err != nil {
+		luaBin, err = exec.LookPath("lua")
+		if err != nil {
+			t.Skip("no luajit or lua interpreter in PATH")
+		}
+	}
+
+	// Minimal Lua harness emulating Rex 1.0.1's API surface: rex.client exists as an empty table
+	// (no rex.client.perform function, matching Rex 1.0.1's "attempt to call a non-function object"),
+	// while rex.call handles "client.list" and "client.perform".
+	runHarness := func(t *testing.T, muteMode string) (string, error) {
+		t.Helper()
+		harness := `
+local mute_mode = os.getenv("MUTE_MODE") or "ok"
+local performed = {}
+
+local function encode(v)
+  local ty = type(v)
+  if ty == "string" then return string.format("%q", v) end
+  if ty == "number" or ty == "boolean" then return tostring(v) end
+  if ty == "table" then
+    local parts = {}
+    for k, val in pairs(v) do
+      parts[#parts + 1] = string.format("%q:%s", tostring(k), encode(val))
+    end
+    table.sort(parts)
+    return "{" .. table.concat(parts, ",") .. "}"
+  end
+  return "null"
+end
+
+rex = {
+  args = { cwd = "/work", label = "task", argv = { "pi" } },
+  session_id = "session:S",
+  json = { encode = encode },
+  layout = { block = function(spec) return spec end },
+  session = {
+    new_window = function(_)
+      return { window_id = "window:W", block_ids = { "block:B" } }, nil
+    end,
+  },
+  client = {},
+  call = function(method, params)
+    if method == "client.list" then
+      return { clients = { { client_id = "client:APP1" } } }, nil
+    end
+    if method == "client.perform" then
+      performed[#performed + 1] = params
+      if mute_mode == "return_err" then
+        return nil, "mute failed (status=500 code=internal)"
+      elseif mute_mode == "throw" then
+        error("mute threw", 0)
+      end
+      return { ok = true }, nil
+    end
+    return nil, "unknown method: " .. tostring(method)
+  end,
+}
+
+local fn, lerr = (loadstring or load)(io.read("*a"), "launch.lua")
+if not fn then error(lerr, 0) end
+fn()
+
+io.stderr:write("PERFORMED=" .. #performed .. "\n")
+if #performed == 1 then
+  local p = performed[1]
+  io.stderr:write("CALL=" .. p.client_id .. "|" .. p.action .. "|" .. p.session_id .. "|" .. tostring(p.args.muted) .. "|" .. p.args.window_id .. "\n")
+end
+`
+		cmd := exec.Command(luaBin, "-e", harness)
+		cmd.Env = append(os.Environ(), "MUTE_MODE="+muteMode)
+		cmd.Stdin = strings.NewReader(launchLua)
+		var stdout, stderr strings.Builder
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		runErr := cmd.Run()
+		if runErr != nil {
+			return stdout.String() + "\nSTDERR:\n" + stderr.String(), runErr
+		}
+		return stdout.String() + "\nSTDERR:\n" + stderr.String(), nil
+	}
+
+	for _, mode := range []string{"ok", "return_err", "throw"} {
+		t.Run("mute_"+mode, func(t *testing.T) {
+			t.Parallel()
+			out, err := runHarness(t, mode)
+			if err != nil {
+				t.Fatalf("launch.lua failed in mode %s: %v\n%s", mode, err, out)
+			}
+			parts := strings.SplitN(out, "\nSTDERR:\n", 2)
+			stdout, stderr := parts[0], parts[1]
+			resolved, launched, decErr := parseLaunchPhases(stdout)
+			if decErr != nil || resolved != "session:S" || launched == nil || launched.WindowID != "window:W" || launched.BlockID != "block:B" {
+				t.Fatalf("unexpected launch phases: resolved=%q launched=%+v err=%v stdout=%q", resolved, launched, decErr, stdout)
+			}
+			wantCall := "CALL=client:APP1|client.tab.mute|session:S|true|window:W"
+			if !strings.Contains(stderr, "PERFORMED=1") || !strings.Contains(stderr, wantCall) {
+				t.Fatalf("expected rex.call(\"client.perform\", ...) with mute args, got stderr=%q", stderr)
+			}
+		})
 	}
 }

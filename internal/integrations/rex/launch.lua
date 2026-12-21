@@ -35,9 +35,9 @@ local window, err = rex.session.new_window({
 })
 if err then error(err, 0) end
 
-local listed = rex.call("client.list", { session_id = sid, kinds = { "app" } })
-for _, client in ipairs((listed or {}).clients or {}) do
-  rex.client.perform({
+local ok, listed = pcall(rex.call, "client.list", { session_id = sid, kinds = { "app" } })
+for _, client in ipairs((ok and listed and listed.clients) or {}) do
+  pcall(rex.call, "client.perform", {
     client_id = client.client_id,
     action = "client.tab.mute",
     session_id = sid,

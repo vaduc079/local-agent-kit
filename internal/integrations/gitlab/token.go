@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 const glabStatusTimeout = 5 * time.Second
@@ -34,10 +35,11 @@ func (p StaticTokenProvider) Resolve(context.Context) (Token, error) {
 //  1. GITLAB_TOKEN
 //  2. GITLAB_ACCESS_TOKEN
 //  3. OAUTH_TOKEN
-//  4. glab-cli/config.yml ($GLAB_CONFIG_DIR, $XDG_CONFIG_HOME, or $HOME/.config)
+//  4. glab-cli/config.yml ($GLAB_CONFIG_DIR, $XDG_CONFIG_HOME, os.UserConfigDir, or $HOME/.config)
 //  5. Cached one-time fallback: `glab auth status -t --hostname gitlab.com`
 type DefaultTokenProvider struct {
 	getenv        func(string) string
+	userConfigDir func() (string, error)
 	readFile      func(string) ([]byte, error)
 	runGlabStatus func(ctx context.Context) (string, error)
 
@@ -52,6 +54,7 @@ func NewDefaultTokenProvider(getenv func(string) string) *DefaultTokenProvider {
 	}
 	return &DefaultTokenProvider{
 		getenv:        getenv,
+		userConfigDir: os.UserConfigDir,
 		readFile:      os.ReadFile,
 		runGlabStatus: defaultRunGlabStatus,
 	}
@@ -112,14 +115,27 @@ func (p *DefaultTokenProvider) resolveUncached(ctx context.Context) Token {
 
 func (p *DefaultTokenProvider) configPaths() []string {
 	var paths []string
+	seen := make(map[string]struct{}, 4)
+	add := func(path string) {
+		if _, dup := seen[path]; dup {
+			return
+		}
+		seen[path] = struct{}{}
+		paths = append(paths, path)
+	}
 	if dir := p.getenv("GLAB_CONFIG_DIR"); dir != "" {
-		paths = append(paths, filepath.Join(dir, "config.yml"))
+		add(filepath.Join(dir, "config.yml"))
 	}
 	if xdg := p.getenv("XDG_CONFIG_HOME"); xdg != "" {
-		paths = append(paths, filepath.Join(xdg, "glab-cli", "config.yml"))
+		add(filepath.Join(xdg, "glab-cli", "config.yml"))
+	}
+	if p.userConfigDir != nil {
+		if dir, err := p.userConfigDir(); err == nil && dir != "" {
+			add(filepath.Join(dir, "glab-cli", "config.yml"))
+		}
 	}
 	if home := p.getenv("HOME"); home != "" {
-		paths = append(paths, filepath.Join(home, ".config", "glab-cli", "config.yml"))
+		add(filepath.Join(home, ".config", "glab-cli", "config.yml"))
 	}
 	return paths
 }
@@ -270,15 +286,44 @@ func isEmptyOrRedactedToken(val string) bool {
 	return allStars
 }
 
+// parseGlabAuthStatusToken extracts a token from `glab auth status -t` output.
+// Across glab versions the token line may be formatted as:
+//   - "✓ Token: <token>"
+//   - "✓ Token found: <token>"
+//   - "✓ Token found in operating system keyring: <token>"
 func parseGlabAuthStatusToken(output string) (string, bool) {
 	for _, rawLine := range strings.Split(output, "\n") {
-		line := strings.TrimSpace(rawLine)
-		_, after, ok := strings.Cut(line, "Token:")
+		line := strings.TrimLeftFunc(strings.TrimSpace(rawLine), func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+		})
+		rest, ok := strings.CutPrefix(line, "Token")
 		if !ok {
 			continue
 		}
-		val := strings.TrimSpace(after)
-		fields := strings.Fields(val)
+
+		var after string
+		if tail, hasColon := strings.CutPrefix(rest, ":"); hasColon {
+			after = tail
+		} else if afterFound, hasFound := strings.CutPrefix(rest, " found"); hasFound {
+			if tail, hasColon := strings.CutPrefix(afterFound, ":"); hasColon {
+				after = tail
+			} else if strings.HasPrefix(afterFound, " ") {
+				// Match ": " first so drive-letter colons in Windows paths (e.g. C:\...) do not split early.
+				if idx := strings.Index(afterFound, ": "); idx != -1 {
+					after = afterFound[idx+2:]
+				} else if idx := strings.LastIndexByte(afterFound, ':'); idx != -1 {
+					after = afterFound[idx+1:]
+				} else {
+					continue
+				}
+			} else {
+				continue
+			}
+		} else {
+			continue
+		}
+
+		fields := strings.Fields(after)
 		if len(fields) == 0 {
 			continue
 		}

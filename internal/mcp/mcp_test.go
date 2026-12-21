@@ -165,7 +165,7 @@ func TestInitializeNegotiationPingAndNotifications(t *testing.T) {
 	}
 }
 
-func TestToolsListByteBudgetAndDecision4b(t *testing.T) {
+func TestToolsListSchemasAndByteBudget(t *testing.T) {
 	srv := newTestServer(nil, &fakeRuntime{}, &fakeForge{})
 	var out bytes.Buffer
 	in := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}` + "\n")
@@ -175,11 +175,8 @@ func TestToolsListByteBudgetAndDecision4b(t *testing.T) {
 
 	raw := strings.TrimSpace(out.String())
 	t.Logf("tools/list response size: %d bytes", len(raw))
-	if len(raw) > 4096 {
-		t.Fatalf("tools/list size = %d bytes, exceeds 4096 B budget", len(raw))
-	}
-	if strings.Contains(raw, "outputSchema") {
-		t.Fatalf("tools/list must omit outputSchema (Decision 4b): %s", raw)
+	if len(raw) > 6144 {
+		t.Fatalf("tools/list size = %d bytes, exceeds 6144 B budget", len(raw))
 	}
 	if strings.Contains(raw, `\u003c`) || strings.Contains(raw, `\u003e`) {
 		t.Fatalf("tools/list must not HTML-escape angle brackets: %s", raw)
@@ -195,16 +192,60 @@ func TestToolsListByteBudgetAndDecision4b(t *testing.T) {
 	}
 
 	wantOrder := []string{"agent_new", "agent_send", "agent_inspect", "agent_close", "mr_inspect"}
+	wantRequired := map[string][]string{
+		"agent_new":     {"id", "runtime", "since", "hints"},
+		"agent_send":    {"id", "since", "hints"},
+		"agent_inspect": {"id", "runtime", "state", "state_at", "hints"},
+		"agent_close":   {"id", "hints"},
+		"mr_inspect": {
+			"url", "state", "draft", "head", "merge", "pipeline",
+			"approvals", "unresolved_threads", "since", "hints",
+		},
+	}
 	if len(resp.Result.Tools) != len(wantOrder) {
 		t.Fatalf("tool count = %d, want %d", len(resp.Result.Tools), len(wantOrder))
 	}
 	for i, want := range wantOrder {
-		if resp.Result.Tools[i]["name"] != want {
-			t.Fatalf("tool[%d] = %v, want %s", i, resp.Result.Tools[i]["name"], want)
+		tool := resp.Result.Tools[i]
+		if tool["name"] != want {
+			t.Fatalf("tool[%d] = %v, want %s", i, tool["name"], want)
 		}
-		if _, hasOutput := resp.Result.Tools[i]["outputSchema"]; hasOutput {
-			t.Fatalf("tool %s unexpectedly contains outputSchema", want)
+		outSchema, ok := tool["outputSchema"].(map[string]any)
+		if !ok || outSchema == nil {
+			t.Fatalf("tool %s missing outputSchema", want)
 		}
+		if outSchema["type"] != "object" {
+			t.Fatalf("tool %s outputSchema.type = %v, want object", want, outSchema["type"])
+		}
+		props, ok := outSchema["properties"].(map[string]any)
+		if !ok {
+			t.Fatalf("tool %s outputSchema missing properties", want)
+		}
+		reqRaw, ok := outSchema["required"].([]any)
+		if !ok {
+			t.Fatalf("tool %s outputSchema missing required", want)
+		}
+		gotReq := make([]string, len(reqRaw))
+		for j, r := range reqRaw {
+			gotReq[j] = r.(string)
+			if _, hasProp := props[gotReq[j]]; !hasProp {
+				t.Fatalf("tool %s outputSchema required field %q missing from properties", want, gotReq[j])
+			}
+		}
+		if strings.Join(gotReq, ",") != strings.Join(wantRequired[want], ",") {
+			t.Fatalf("tool %s outputSchema.required = %v, want %v", want, gotReq, wantRequired[want])
+		}
+	}
+
+	// Verify agent_send keeps the focus warning and "type \r separately" wording.
+	sendTool := resp.Result.Tools[1]
+	sendDesc := sendTool["description"].(string)
+	if !strings.Contains(sendDesc, "whatever has focus") {
+		t.Fatalf("agent_send description missing focus warning: %q", sendDesc)
+	}
+	textProp := sendTool["inputSchema"].(map[string]any)["properties"].(map[string]any)["text"].(map[string]any)
+	if !strings.Contains(textProp["description"].(string), `type \r separately`) {
+		t.Fatalf("agent_send text description = %q, want 'type \\r separately'", textProp["description"])
 	}
 }
 
