@@ -47,7 +47,7 @@ func formatHelp(text string, color bool) string {
 			continue
 		}
 		switch line {
-		case "Usage:", "Commands:", "Extensions:", "Flags:", "Arguments:":
+		case "Usage:", "Commands:", "Extensions:", "Flags:":
 			section = line
 			lines[i] = ansiBoldCyan + line + ansiReset
 			continue
@@ -56,7 +56,7 @@ func formatHelp(text string, color bool) string {
 			section = ""
 			continue
 		}
-		if strings.HasPrefix(line, "  ") && (section == "Commands:" || section == "Extensions:" || section == "Flags:" || section == "Arguments:") {
+		if strings.HasPrefix(line, "  ") && section != "" && section != "Usage:" {
 			rest := line[2:]
 			if sep := strings.Index(rest, "  "); sep > 0 {
 				lines[i] = "  " + ansiCyan + rest[:sep] + ansiReset + rest[sep:]

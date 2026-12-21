@@ -1511,4 +1511,66 @@ func TestTokenRefreshAndRetryOn401(t *testing.T) {
 			t.Fatalf("refreshCalls = %d, want 1 (coalesced)", refreshCalls.Load())
 		}
 	})
+
+	t.Run("concurrent 401s coalesce into a single glab refresh on failure", func(t *testing.T) {
+		const workers = 6
+		var refreshCalls atomic.Int32
+
+		// Barrier ensures all workers receive their initial 401 before refresh fails.
+		var staleHits atomic.Int32
+		allHitStale := make(chan struct{})
+
+		p := NewDefaultTokenProvider(func(string) string { return "" })
+		p.readFile = func(string) ([]byte, error) { return nil, errors.New("no file") }
+		p.runGlabStatus = func(context.Context) (string, error) {
+			return "gitlab.com\n  ✓ Token: oauth-stale\n", nil
+		}
+		p.runGlabRefresh = func(context.Context) error {
+			refreshCalls.Add(1)
+			select {
+			case <-allHitStale:
+			case <-time.After(2 * time.Second):
+			}
+			// Give the final 401 caller time to enter Refresh and attach to the in-flight call.
+			time.Sleep(50 * time.Millisecond)
+			return errors.New("glab exited 1")
+		}
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if staleHits.Add(1) == workers {
+				close(allHitStale)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(map[string]any{"message": "401 Unauthorized"})
+		}))
+		defer srv.Close()
+
+		client := NewClient(p, WithBaseURL(srv.URL))
+		if _, err := p.Resolve(context.Background()); err != nil {
+			t.Fatalf("initial Resolve: %v", err)
+		}
+
+		var wg sync.WaitGroup
+		errs := make(chan error, workers)
+		for i := range workers {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				_, err := client.CommitParents(context.Background(), "group/project", fmt.Sprintf("sha-%d", idx))
+				var ge *GitLabError
+				if !errors.As(err, &ge) || ge.Kind != KindUnavailable {
+					errs <- fmt.Errorf("worker %d: got err=%v, want KindUnavailable", idx, err)
+				}
+			}(i)
+		}
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			t.Fatal(err)
+		}
+		if refreshCalls.Load() != 1 {
+			t.Fatalf("refreshCalls = %d, want 1 (coalesced on failure)", refreshCalls.Load())
+		}
+	})
 }

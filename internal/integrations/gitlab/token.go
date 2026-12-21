@@ -31,6 +31,13 @@ func (p StaticTokenProvider) Resolve(context.Context) (Token, error) {
 	return p.Token, nil
 }
 
+type refreshCall struct {
+	failedToken string
+	done        chan struct{}
+	tok         Token
+	ok          bool
+}
+
 // DefaultTokenProvider resolves a gitlab.com token without spawning glab when possible,
 // following glab's precedence:
 //  1. GITLAB_TOKEN
@@ -45,9 +52,10 @@ type DefaultTokenProvider struct {
 	runGlabStatus  func(ctx context.Context) (string, error)
 	runGlabRefresh func(ctx context.Context) error
 
-	mu       sync.Mutex
-	resolved bool
-	cached   Token
+	mu         sync.Mutex
+	resolved   bool
+	cached     Token
+	refreshing *refreshCall
 }
 
 func NewDefaultTokenProvider(getenv func(string) string) *DefaultTokenProvider {
@@ -87,35 +95,67 @@ func (p *DefaultTokenProvider) Invalidate() {
 }
 
 // Refresh triggers glab's OAuth2 refresh flow after an HTTP 401 and re-resolves
-// the token. Concurrent callers coalesce under p.mu so glab is only spawned once.
+// the token. Concurrent callers for the same failedToken coalesce onto a single
+// in-flight refresh (for both success and failure) so glab is only spawned once.
 func (p *DefaultTokenProvider) Refresh(ctx context.Context, failedToken string) (Token, bool) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-
 	if p.envToken() != "" {
+		p.mu.Unlock()
 		return Token{}, false
 	}
 	if p.resolved && p.cached.Value != "" && p.cached.Value != failedToken {
-		return p.cached, true
+		tok := p.cached
+		p.mu.Unlock()
+		return tok, true
+	}
+	if p.refreshing != nil && p.refreshing.failedToken == failedToken {
+		call := p.refreshing
+		p.mu.Unlock()
+		select {
+		case <-call.done:
+			return call.tok, call.ok
+		case <-ctx.Done():
+			return Token{}, false
+		}
 	}
 
 	p.resolved = false
 	p.cached = Token{}
+	call := &refreshCall{
+		failedToken: failedToken,
+		done:        make(chan struct{}),
+	}
+	p.refreshing = call
+	runGlabRefresh := p.runGlabRefresh
+	p.mu.Unlock()
 
-	if p.runGlabRefresh == nil {
-		return Token{}, false
-	}
-	if err := p.runGlabRefresh(ctx); err != nil {
-		return Token{}, false
+	var (
+		tok Token
+		ok  bool
+	)
+	if runGlabRefresh != nil && runGlabRefresh(ctx) == nil {
+		if resolved := p.resolveUncached(ctx); resolved.Value != "" && resolved.Value != failedToken {
+			tok = resolved
+			ok = true
+		}
 	}
 
-	tok := p.resolveUncached(ctx)
-	if tok.Value == "" || tok.Value == failedToken {
-		return Token{}, false
+	p.mu.Lock()
+	if ok {
+		p.cached = tok
+		p.resolved = true
+	} else {
+		p.cached = Token{}
+		p.resolved = false
 	}
-	p.cached = tok
-	p.resolved = true
-	return tok, true
+	call.tok = tok
+	call.ok = ok
+	if p.refreshing == call {
+		p.refreshing = nil
+	}
+	close(call.done)
+	p.mu.Unlock()
+	return tok, ok
 }
 
 func (p *DefaultTokenProvider) envToken() string {
