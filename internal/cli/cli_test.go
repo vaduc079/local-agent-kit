@@ -391,6 +391,22 @@ func TestMRCommandsAliasAndWatchTimeoutExit3(t *testing.T) {
 		}
 	})
 
+	t.Run("pr and pull-request aliases inspect GitHub PR without REX_BLOCK", func(t *testing.T) {
+		for _, alias := range []string{"mr", "pr", "pull-request"} {
+			h := newTestApp(map[string]string{}, nil, nil, &fakeForge{snap: snap})
+			code := h.app.Run(context.Background(), []string{
+				alias, "inspect", "https://github.com/octocat/hello-world/pull/42",
+			})
+			if code != 0 || h.stderr.Len() != 0 {
+				t.Fatalf("alias=%s code=%d stderr=%q", alias, code, h.stderr.String())
+			}
+			out := decodeJSON(t, h.stdout.String())
+			if out["head"] != "sha1" || out["url"] != "https://github.com/octocat/hello-world/pull/42" {
+				t.Fatalf("alias=%s out = %v", alias, out)
+			}
+		}
+	})
+
 	t.Run("mr watch timeout writes JSON to stdout and exits 3", func(t *testing.T) {
 		h := newTestApp(map[string]string{}, nil, nil, &fakeForge{snap: snap})
 		go func() {

@@ -235,23 +235,28 @@ func TestAppWiringEndToEnd(t *testing.T) {
 		}
 	})
 
-	t.Run("MCP mr_inspect through app.Run", func(t *testing.T) {
-		var stdout, stderr bytes.Buffer
-		req := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"mr_inspect","arguments":{"url":"https://gitlab.com/g/p/-/merge_requests/1"}}}` + "\n"
-		code := Run(context.Background(), []string{"mcp"}, Dependencies{
-			Clock:   clk,
-			Env:     func(string) string { return "" },
-			Stdin:   strings.NewReader(req),
-			Stdout:  &stdout,
-			Stderr:  &stderr,
-			Runtime: rt,
-			Forge:   fg,
-		})
-		if code != 0 || stderr.Len() != 0 {
-			t.Fatalf("code=%d stderr=%q", code, stderr.String())
-		}
-		if !strings.Contains(stdout.String(), `"deadbeef"`) {
-			t.Fatalf("unexpected MCP output: %s", stdout.String())
+	t.Run("MCP mr_inspect through app.Run for GitLab and GitHub", func(t *testing.T) {
+		for _, url := range []string{
+			"https://gitlab.com/g/p/-/merge_requests/1",
+			"https://github.com/o/r/pull/1",
+		} {
+			var stdout, stderr bytes.Buffer
+			req := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"mr_inspect","arguments":{"url":"` + url + `"}}}` + "\n"
+			code := Run(context.Background(), []string{"mcp"}, Dependencies{
+				Clock:   clk,
+				Env:     func(string) string { return "" },
+				Stdin:   strings.NewReader(req),
+				Stdout:  &stdout,
+				Stderr:  &stderr,
+				Runtime: rt,
+				Forge:   fg,
+			})
+			if code != 0 || stderr.Len() != 0 {
+				t.Fatalf("url=%s code=%d stderr=%q", url, code, stderr.String())
+			}
+			if !strings.Contains(stdout.String(), `"deadbeef"`) {
+				t.Fatalf("url=%s unexpected MCP output: %s", url, stdout.String())
+			}
 		}
 	})
 }

@@ -75,7 +75,8 @@ func TestBuiltinShadowingIgnoredAndOversizedManifestRejected(t *testing.T) {
 	pathDir := filepath.Join(root, "path")
 	cacheDir := filepath.Join(root, "cache")
 
-	for _, builtin := range []string{"agent", "mr", "merge-request", "mcp"} {
+	builtins := []string{"agent", "mr", "merge-request", "pr", "pull-request", "mcp"}
+	for _, builtin := range builtins {
 		_ = writeScript(t, pathDir, "lak-"+builtin, "#!/bin/sh\necho '{\"name\":\""+builtin+"\",\"description\":\"shadow\"}'\n", 0o755)
 	}
 	_ = writeScript(t, pathDir, "lak-noisy", "#!/bin/sh\nhead -c 70000 /dev/zero | tr '\\0' 'a'\n", 0o755)
@@ -86,7 +87,7 @@ func TestBuiltinShadowingIgnoredAndOversizedManifestRejected(t *testing.T) {
 		CacheDir: cacheDir,
 	}
 
-	for _, builtin := range []string{"agent", "mr", "merge-request", "mcp"} {
+	for _, builtin := range builtins {
 		if _, ok := cfg.Find(builtin); ok {
 			t.Fatalf("Find(%q) should ignore built-in command", builtin)
 		}

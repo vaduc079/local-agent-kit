@@ -21,19 +21,23 @@ func Decide(mr MrSnapshot) MergeVerdict {
 	if pipeline != nil && isPipelineFailed(pipeline.Status) {
 		return MergeVerdict{
 			Verdict: VerdictPipelineFailed,
-			Reason:  fmt.Sprintf("pipeline %d %s", pipeline.ID, pipeline.Status),
+			Reason:  fmt.Sprintf("%s %s", pipelineLabel(pipeline.ID), pipeline.Status),
 		}
 	}
 	if pipeline != nil && pipeline.Status == string(FinalManual) {
+		reason := fmt.Sprintf("pipeline %d waits on a manual job", pipeline.ID)
+		if pipeline.ID == 0 {
+			reason = "checks wait on a manual job"
+		}
 		return MergeVerdict{
 			Verdict: VerdictNotMergeable,
-			Reason:  fmt.Sprintf("pipeline %d waits on a manual job", pipeline.ID),
+			Reason:  reason,
 		}
 	}
 	if pipeline != nil && !isPipelinePassed(pipeline.Status) {
 		return MergeVerdict{
 			Verdict: VerdictWaiting,
-			Reason:  fmt.Sprintf("pipeline %d %s", pipeline.ID, pipeline.Status),
+			Reason:  fmt.Sprintf("%s %s", pipelineLabel(pipeline.ID), pipeline.Status),
 		}
 	}
 
@@ -65,8 +69,15 @@ func Decide(mr MrSnapshot) MergeVerdict {
 	}
 	return MergeVerdict{
 		Verdict: VerdictReady,
-		Reason:  fmt.Sprintf("mergeable; pipeline %d %s", pipeline.ID, pipeline.Status),
+		Reason:  fmt.Sprintf("mergeable; %s %s", pipelineLabel(pipeline.ID), pipeline.Status),
 	}
+}
+
+func pipelineLabel(id int64) string {
+	if id == 0 {
+		return "checks"
+	}
+	return fmt.Sprintf("pipeline %d", id)
 }
 
 func isPipelinePassed(status string) bool {

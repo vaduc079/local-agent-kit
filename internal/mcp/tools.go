@@ -176,7 +176,7 @@ func registeredTools() []toolDefinition {
 		},
 		{
 			Name:        "mr_inspect",
-			Description: "Show a GitLab merge request's state, head, pipeline, approvals, unresolved threads, and merge verdict now. Returns since for `lak mr watch`.",
+			Description: "Show a GitLab MR or GitHub PR's state, head, pipeline/checks, approvals, unresolved threads, and merge verdict now. Returns since for `lak mr watch`.",
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"url"},
@@ -184,7 +184,7 @@ func registeredTools() []toolDefinition {
 					"url": map[string]any{
 						"type":        "string",
 						"minLength":   1,
-						"description": "https://gitlab.com/<group>/<project>/-/merge_requests/<iid>",
+						"description": "GitLab MR URL (https://gitlab.com/<group>/<project>/-/merge_requests/<iid>) or GitHub PR URL (https://github.com/<owner>/<repo>/pull/<number>)",
 					},
 				},
 			},

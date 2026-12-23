@@ -11,11 +11,13 @@ import (
 	"github.com/vaduc079/local-agent-kit/internal/integrations/antigravity"
 	"github.com/vaduc079/local-agent-kit/internal/integrations/claude"
 	"github.com/vaduc079/local-agent-kit/internal/integrations/codex"
+	"github.com/vaduc079/local-agent-kit/internal/integrations/github"
 	"github.com/vaduc079/local-agent-kit/internal/integrations/gitlab"
 	"github.com/vaduc079/local-agent-kit/internal/integrations/pi"
 	"github.com/vaduc079/local-agent-kit/internal/integrations/rex"
 	"github.com/vaduc079/local-agent-kit/internal/mcp"
 	"github.com/vaduc079/local-agent-kit/internal/mr"
+	mrdomain "github.com/vaduc079/local-agent-kit/internal/mr/domain"
 	"github.com/vaduc079/local-agent-kit/internal/shared"
 )
 
@@ -36,7 +38,7 @@ type Dependencies struct {
 	ExtDiscover func() []ext.Extension
 }
 
-// DefaultDependencies returns production dependencies backed by OS I/O, Rex, and GitLab HTTP/2.
+// DefaultDependencies returns production dependencies backed by OS I/O, Rex, and GitLab/GitHub HTTP/2.
 func DefaultDependencies() Dependencies {
 	return Dependencies{
 		Clock:  shared.SystemClock{},
@@ -81,7 +83,10 @@ func Run(ctx context.Context, args []string, deps Dependencies) int {
 	}
 	fg := deps.Forge
 	if fg == nil {
-		fg = gitlab.NewForge(gitlab.NewClient(gitlab.NewDefaultTokenProvider(env)))
+		fg = mr.NewForgeRouter(map[mrdomain.ForgeKind]mr.Forge{
+			mrdomain.ForgeGitLab: gitlab.NewForge(gitlab.NewClient(gitlab.NewDefaultTokenProvider(env))),
+			mrdomain.ForgeGitHub: github.NewForge(github.NewClient(github.NewDefaultTokenProvider(env))),
+		})
 	}
 
 	harnesses := []agent.Harness{

@@ -1,0 +1,1031 @@
+package github
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/vaduc079/local-agent-kit/internal/mr"
+	"github.com/vaduc079/local-agent-kit/internal/mr/domain"
+)
+
+const (
+	testHead = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	testPR   = "https://github.com/octocat/hello-world/pull/42"
+)
+
+func testRef(t *testing.T) domain.MrRef {
+	t.Helper()
+	ref, err := domain.ParseMrRef(testPR)
+	if err != nil {
+		t.Fatalf("ParseMrRef: %v", err)
+	}
+	return ref
+}
+
+type gqlReqPayload struct {
+	Query     string         `json:"query"`
+	Variables map[string]any `json:"variables"`
+}
+
+func makePRPayload(overrides map[string]any, repoOverrides map[string]any) map[string]any {
+	prObj := map[string]any{
+		"state":            "OPEN",
+		"isDraft":          false,
+		"headRefOid":       testHead,
+		"checksUrl":        testPR + "/checks",
+		"mergeable":        "MERGEABLE",
+		"mergeStateStatus": "CLEAN",
+		"reviewDecision":   "APPROVED",
+		"baseRef": map[string]any{
+			"refUpdateRule": map[string]any{
+				"requiredApprovingReviewCount": 1,
+				"requiredStatusCheckContexts":  []string{},
+			},
+		},
+		"latestOpinionatedReviews": map[string]any{
+			"nodes": []any{
+				map[string]any{"state": "APPROVED", "author": map[string]any{"login": "bob"}},
+			},
+		},
+		"statusCheckRollup": map[string]any{
+			"state": "SUCCESS",
+			"contexts": map[string]any{
+				"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil},
+				"nodes": []any{
+					map[string]any{
+						"__typename":  "CheckRun",
+						"databaseId":  500,
+						"name":        "test",
+						"status":      "COMPLETED",
+						"conclusion":  "SUCCESS",
+						"completedAt": "2026-12-01T10:00:00Z",
+						"detailsUrl":  "https://github.com/octocat/hello-world/actions/runs/900/job/500",
+						"url":         "https://github.com/octocat/hello-world/runs/500",
+						"checkSuite": map[string]any{
+							"databaseId": 800,
+							"workflowRun": map[string]any{
+								"databaseId": 900,
+								"url":        "https://github.com/octocat/hello-world/actions/runs/900",
+							},
+						},
+					},
+				},
+			},
+		},
+		"comments": map[string]any{
+			"pageInfo": map[string]any{"hasPreviousPage": false, "startCursor": nil},
+			"nodes":    []any{},
+		},
+		"reviews": map[string]any{
+			"pageInfo": map[string]any{"hasPreviousPage": false, "startCursor": nil},
+			"nodes":    []any{},
+		},
+		"reviewThreads": map[string]any{
+			"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil},
+			"nodes":    []any{},
+		},
+	}
+	for k, v := range overrides {
+		prObj[k] = v
+	}
+	repoObj := map[string]any{
+		"workflows": map[string]any{
+			"entries": []any{map[string]any{"name": "ci.yml"}},
+		},
+		"pullRequest": prObj,
+	}
+	for k, v := range repoOverrides {
+		repoObj[k] = v
+	}
+	return map[string]any{
+		"data": map[string]any{
+			"viewer":     map[string]any{"login": "alice"},
+			"repository": repoObj,
+		},
+	}
+}
+
+func TestTokenProviderPrecedenceAndZeroSpawns(t *testing.T) {
+	t.Run("env precedence GH_TOKEN > GITHUB_TOKEN with zero gh spawns", func(t *testing.T) {
+		var spawns atomic.Int32
+		env := map[string]string{
+			"GH_TOKEN":     "gho-1",
+			"GITHUB_TOKEN": "ghp-2",
+		}
+		p := NewDefaultTokenProvider(func(k string) string { return env[k] })
+		p.runGhToken = func(context.Context) (string, error) {
+			spawns.Add(1)
+			return "from-gh", nil
+		}
+		tok, err := p.Resolve(context.Background())
+		if err != nil || tok.Value != "gho-1" {
+			t.Fatalf("got %+v err=%v", tok, err)
+		}
+
+		delete(env, "GH_TOKEN")
+		p2 := NewDefaultTokenProvider(func(k string) string { return env[k] })
+		p2.runGhToken = func(context.Context) (string, error) {
+			spawns.Add(1)
+			return "from-gh", nil
+		}
+		tok2, err := p2.Resolve(context.Background())
+		if err != nil || tok2.Value != "ghp-2" {
+			t.Fatalf("got %+v err=%v", tok2, err)
+		}
+		if spawns.Load() != 0 {
+			t.Fatalf("expected 0 gh spawns, got %d", spawns.Load())
+		}
+	})
+
+	t.Run("hosts.yml flat and multi-account parsing with zero spawns", func(t *testing.T) {
+		cases := []struct {
+			name string
+			yaml string
+			want string
+		}{
+			{
+				name: "flat hosts.yml",
+				yaml: "github.com:\n    oauth_token: \"gho_flat_123\" # comment\n    user: alice\n    git_protocol: ssh\n",
+				want: "gho_flat_123",
+			},
+			{
+				name: "multi-account with active user declared after users block",
+				yaml: strings.Join([]string{
+					"enterprise.example.com:",
+					"    oauth_token: wrong_host",
+					"github.com:",
+					"    git_protocol: ssh",
+					"    users:",
+					"        bob:",
+					"            oauth_token: gho_bob",
+					"        alice:",
+					"            oauth_token: gho_alice",
+					"    user: alice",
+				}, "\n"),
+				want: "gho_alice",
+			},
+			{
+				name: "multi-account single user without active user field",
+				yaml: "github.com:\n  users:\n    alice:\n      oauth_token: gho_only\n",
+				want: "gho_only",
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var spawns atomic.Int32
+				p := NewDefaultTokenProvider(func(k string) string {
+					if k == "XDG_CONFIG_HOME" {
+						return "/fake/xdg"
+					}
+					return ""
+				})
+				p.readFile = func(path string) ([]byte, error) {
+					if path == "/fake/xdg/gh/hosts.yml" {
+						return []byte(tc.yaml), nil
+					}
+					return nil, errors.New("not found")
+				}
+				p.runGhToken = func(context.Context) (string, error) {
+					spawns.Add(1)
+					return "", nil
+				}
+				tok, err := p.Resolve(context.Background())
+				if err != nil || tok.Value != tc.want {
+					t.Fatalf("got %+v err=%v, want %q", tok, err, tc.want)
+				}
+				if spawns.Load() != 0 {
+					t.Fatalf("expected 0 spawns, got %d", spawns.Load())
+				}
+			})
+		}
+	})
+
+	t.Run("keyring-only hosts.yml falls back to cached gh auth token and invalidates on 401", func(t *testing.T) {
+		var tokVal atomic.Value
+		tokVal.Store("")
+		var spawns atomic.Int32
+
+		p := NewDefaultTokenProvider(func(k string) string {
+			if k == "GH_CONFIG_DIR" {
+				return "/fake/gh"
+			}
+			return ""
+		})
+		p.readFile = func(path string) ([]byte, error) {
+			if path == "/fake/gh/hosts.yml" {
+				return []byte("github.com:\n    git_protocol: ssh\n    users:\n        alice:\n    user: alice\n"), nil
+			}
+			return nil, errors.New("not found")
+		}
+		p.runGhToken = func(context.Context) (string, error) {
+			spawns.Add(1)
+			v := tokVal.Load().(string)
+			if v == "" {
+				return "", errors.New("not logged in")
+			}
+			return v + "\n", nil
+		}
+
+		// Empty token is not cached.
+		if tok, _ := p.Resolve(context.Background()); tok.Value != "" {
+			t.Fatalf("expected empty token, got %+v", tok)
+		}
+
+		// Login succeeds and is cached to 1 spawn.
+		tokVal.Store("gho_stale")
+		for range 3 {
+			tok, err := p.Resolve(context.Background())
+			if err != nil || tok.Value != "gho_stale" {
+				t.Fatalf("got %+v err=%v", tok, err)
+			}
+		}
+		if spawns.Load() != 2 {
+			t.Fatalf("expected 2 spawns (unlogged + cached), got %d", spawns.Load())
+		}
+
+		// 401 invalidates cache; next read resolves fresh token.
+		tokVal.Store("gho_fresh")
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.Header.Get("Authorization") != "Bearer gho_fresh" {
+				w.WriteHeader(http.StatusUnauthorized)
+				_ = json.NewEncoder(w).Encode(map[string]any{"message": "Bad credentials"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(makePRPayload(nil, nil))
+		}))
+		defer srv.Close()
+
+		forge := NewForge(NewClient(p, WithBaseURL(srv.URL)))
+		_, err := forge.Read(context.Background(), testRef(t), mr.ReadOptions{})
+		var mrErr *domain.MrError
+		if !errors.As(err, &mrErr) || mrErr.Code != domain.ErrForgeUnavailable {
+			t.Fatalf("expected FORGE_UNAVAILABLE on 401, got %v", err)
+		}
+		snap, err := forge.Read(context.Background(), testRef(t), mr.ReadOptions{})
+		if err != nil || snap == nil || snap.Head != testHead {
+			t.Fatalf("expected recovery after 401 invalidation, got snap=%+v err=%v", snap, err)
+		}
+	})
+}
+
+func TestConfigPathsOrderAndDeduplication(t *testing.T) {
+	ucd, err := os.UserConfigDir()
+	if err != nil || ucd == "" {
+		t.Skipf("os.UserConfigDir unavailable: %v", err)
+	}
+	env := map[string]string{
+		"GH_CONFIG_DIR":   "/custom/gh",
+		"XDG_CONFIG_HOME": "/custom/xdg",
+		"HOME":            "/Users/alice",
+	}
+	p := NewDefaultTokenProvider(func(k string) string { return env[k] })
+	p.userConfigDir = func() (string, error) {
+		return "/Users/alice/Library/Application Support", nil
+	}
+	got := p.configPaths()
+	want := []string{
+		filepath.Join("/custom/gh", "hosts.yml"),
+		filepath.Join("/custom/xdg", "gh", "hosts.yml"),
+		filepath.Join("/Users/alice/Library/Application Support", "gh", "hosts.yml"),
+		filepath.Join("/Users/alice", ".config", "gh", "hosts.yml"),
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("configPaths() = %v, want %v", got, want)
+	}
+
+	// Deduplicates identical paths.
+	dupEnv := map[string]string{
+		"GH_CONFIG_DIR":   "/home/alice/.config/gh",
+		"XDG_CONFIG_HOME": "/home/alice/.config",
+		"HOME":            "/home/alice",
+	}
+	p2 := NewDefaultTokenProvider(func(k string) string { return dupEnv[k] })
+	p2.userConfigDir = func() (string, error) { return "/home/alice/.config", nil }
+	got2 := p2.configPaths()
+	if len(got2) != 1 || got2[0] != filepath.Join("/home/alice/.config", "gh", "hosts.yml") {
+		t.Fatalf("deduplicated paths = %v", got2)
+	}
+}
+
+func TestDefaultClientTransportProxyAndTimeout(t *testing.T) {
+	c := NewClient(StaticTokenProvider{Token: Token{Value: "tok"}})
+	if c.http.Timeout != 60*time.Second {
+		t.Fatalf("Timeout = %v, want 60s", c.http.Timeout)
+	}
+	tr, ok := c.http.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("Transport type = %T, want *http.Transport", c.http.Transport)
+	}
+	if tr.Proxy == nil || tr.DialContext == nil {
+		t.Fatal("expected Proxy and DialContext preserved on cloned DefaultTransport")
+	}
+}
+
+func TestForgeFullSnapshotMappingAndHTTP2(t *testing.T) {
+	var seenProto, seenAuth, seenUA atomic.Value
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenProto.Store(r.Proto)
+		seenAuth.Store(r.Header.Get("Authorization"))
+		seenUA.Store(r.Header.Get("User-Agent"))
+		w.Header().Set("Content-Type", "application/json")
+
+		payload := makePRPayload(map[string]any{
+			"isDraft":          true,
+			"mergeable":        "MERGEABLE",
+			"mergeStateStatus": "BLOCKED",
+			"reviewDecision":   "REVIEW_REQUIRED",
+			"baseRef": map[string]any{
+				"refUpdateRule": map[string]any{
+					"requiredApprovingReviewCount": 2,
+					"requiredStatusCheckContexts":  []string{"unit"},
+				},
+			},
+			"latestOpinionatedReviews": map[string]any{
+				"nodes": []any{
+					map[string]any{"state": "APPROVED", "author": map[string]any{"login": "bob"}},
+					map[string]any{"state": "CHANGES_REQUESTED", "author": map[string]any{"login": "carol"}},
+				},
+			},
+			"statusCheckRollup": map[string]any{
+				"state": "FAILURE",
+				"contexts": map[string]any{
+					"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil},
+					"nodes": []any{
+						nil, // nullable GraphQL union node must be ignored safely
+						map[string]any{
+							"__typename":  "CheckRun",
+							"databaseId":  501,
+							"name":        "unit",
+							"status":      "COMPLETED",
+							"conclusion":  "FAILURE",
+							"completedAt": "2026-12-01T10:05:00Z",
+							"detailsUrl":  "https://github.com/octocat/hello-world/actions/runs/901/job/501",
+							"url":         "https://github.com/octocat/hello-world/runs/501",
+							"checkSuite": map[string]any{
+								"databaseId":  801,
+								"workflowRun": map[string]any{"databaseId": 901, "url": "https://github.com/octocat/hello-world/actions/runs/901"},
+							},
+						},
+						map[string]any{
+							"__typename":  "CheckRun",
+							"databaseId":  502,
+							"name":        "lint",
+							"status":      "COMPLETED",
+							"conclusion":  "SKIPPED",
+							"completedAt": "2026-12-01T10:02:00Z",
+							"detailsUrl":  nil,
+							"url":         "https://github.com/octocat/hello-world/runs/502",
+							"checkSuite":  nil,
+						},
+						map[string]any{
+							"__typename": "StatusContext",
+							"id":         "SC_1",
+							"context":    "external/ci",
+							"state":      "ERROR",
+							"targetUrl":  "https://ci.example.com/build/7",
+							"createdAt":  "2026-12-01T10:01:00Z",
+							"updatedAt":  "2026-12-01T10:06:00Z",
+						},
+					},
+				},
+			},
+			"comments": map[string]any{
+				"pageInfo": map[string]any{"hasPreviousPage": false, "startCursor": nil},
+				"nodes": []any{
+					map[string]any{
+						"id": "IC_1", "body": "top-level comment", "createdAt": "2026-12-01T09:00:00Z",
+						"lastEditedAt": "2026-12-01T09:30:00Z", "url": testPR + "#issuecomment-1",
+						"author": map[string]any{"login": "bob"},
+					},
+				},
+			},
+			"reviews": map[string]any{
+				"pageInfo": map[string]any{"hasPreviousPage": false, "startCursor": nil},
+				"nodes": []any{
+					map[string]any{
+						"id": "PRR_pending", "state": "PENDING", "body": "draft review",
+						"submittedAt": nil, "createdAt": "2026-12-01T09:05:00Z", "lastEditedAt": nil,
+						"url": testPR + "#pullrequestreview-0", "author": map[string]any{"login": "alice"},
+					},
+					map[string]any{
+						"id": "PRR_empty", "state": "APPROVED", "body": "   ",
+						"submittedAt": "2026-12-01T09:10:00Z", "createdAt": "2026-12-01T09:10:00Z", "lastEditedAt": nil,
+						"url": testPR + "#pullrequestreview-1", "author": map[string]any{"login": "bob"},
+					},
+					map[string]any{
+						"id": "PRR_body", "state": "CHANGES_REQUESTED", "body": "Please add tests",
+						"submittedAt": "2026-12-01T09:20:00Z", "createdAt": "2026-12-01T09:15:00Z", "lastEditedAt": nil,
+						"url": testPR + "#pullrequestreview-2", "author": map[string]any{"login": "carol"},
+					},
+				},
+			},
+			"reviewThreads": map[string]any{
+				"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil},
+				"nodes": []any{
+					map[string]any{
+						"id": "PRRT_1", "isResolved": false, "path": "internal/app.go",
+						"comments": map[string]any{
+							"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil},
+							"nodes": []any{
+								map[string]any{
+									"id": "PRRC_1", "state": "SUBMITTED", "body": "fix edge case",
+									"createdAt": "2026-12-01T09:15:00Z", "lastEditedAt": nil,
+									"url": testPR + "#discussion_r1", "path": "internal/app.go",
+									"author": map[string]any{"login": "carol"},
+								},
+								map[string]any{
+									"id": "PRRC_pending", "state": "PENDING", "body": "my unsubmitted reply",
+									"createdAt": "2026-12-01T09:25:00Z", "lastEditedAt": nil,
+									"url": testPR + "#discussion_r2", "path": "internal/app.go",
+									"author": map[string]any{"login": "alice"},
+								},
+							},
+						},
+					},
+					map[string]any{
+						"id": "PRRT_2", "isResolved": true, "path": "README.md",
+						"comments": map[string]any{
+							"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil},
+							"nodes": []any{
+								map[string]any{
+									"id": "PRRC_3", "state": "SUBMITTED", "body": "typo fixed",
+									"createdAt": "2026-12-01T08:30:00Z", "lastEditedAt": nil,
+									"url": testPR + "#discussion_r3", "path": "README.md",
+									"author": map[string]any{"login": "alice"},
+								},
+							},
+						},
+					},
+				},
+			},
+		}, nil)
+		_ = json.NewEncoder(w).Encode(payload)
+	}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+
+	client := NewClient(
+		StaticTokenProvider{Token: Token{Value: "gho-secret"}},
+		WithBaseURL(srv.URL),
+		WithHTTPClient(srv.Client()),
+	)
+	snap, err := NewForge(client).Read(context.Background(), testRef(t), mr.ReadOptions{})
+	if err != nil {
+		t.Fatalf("Read error: %v", err)
+	}
+	if seenProto.Load() != "HTTP/2.0" {
+		t.Fatalf("expected HTTP/2.0, got %v", seenProto.Load())
+	}
+	if seenAuth.Load() != "Bearer gho-secret" {
+		t.Fatalf("unexpected auth header: %v", seenAuth.Load())
+	}
+	if seenUA.Load() != "lak" {
+		t.Fatalf("unexpected User-Agent: %v", seenUA.Load())
+	}
+	if snap.Username != "alice" || snap.State != domain.StateOpened || !snap.Draft || snap.DetailedMergeStatus != "not_approved" {
+		t.Fatalf("unexpected snap basics: %+v", snap)
+	}
+	if snap.Approvals.Approved || snap.Approvals.ApprovalsLeft != 1 || !slices.Equal(snap.Approvals.ApprovedBy, []string{"bob"}) {
+		t.Fatalf("unexpected approvals: %+v", snap.Approvals)
+	}
+	if snap.Pipeline == nil || snap.Pipeline.ID != 901 || snap.Pipeline.Status != "failed" {
+		t.Fatalf("unexpected pipeline: %+v", snap.Pipeline)
+	}
+	if snap.Pipeline.FinishedAt == nil || *snap.Pipeline.FinishedAt != "2026-12-01T10:06:00Z" {
+		t.Fatalf("expected max finishedAt 10:06:00Z, got %v", snap.Pipeline.FinishedAt)
+	}
+	if len(snap.Pipeline.FailedJobs) != 2 ||
+		snap.Pipeline.FailedJobs[0].Name != "unit" ||
+		snap.Pipeline.FailedJobs[1].Name != "external/ci" ||
+		snap.Pipeline.FailedJobs[1].URL != "https://ci.example.com/build/7" {
+		t.Fatalf("unexpected failed jobs: %+v", snap.Pipeline.FailedJobs)
+	}
+	if len(snap.UnresolvedThreads) != 1 || snap.UnresolvedThreads[0].Body != "fix edge case" || *snap.UnresolvedThreads[0].Path != "internal/app.go" {
+		t.Fatalf("unexpected unresolved threads: %+v", snap.UnresolvedThreads)
+	}
+	// Notes sorted oldest-first: PRRC_3 (08:30), IC_1 (09:00), PRRC_1 (09:15), PRR_body (09:20).
+	// PENDING review, empty APPROVED review, and PENDING review comment are excluded.
+	wantIDs := []string{"PRRC_3", "IC_1", "PRRC_1", "PRR_body"}
+	gotIDs := make([]string, len(snap.Notes))
+	for i, n := range snap.Notes {
+		gotIDs[i] = n.ID
+	}
+	if !slices.Equal(gotIDs, wantIDs) {
+		t.Fatalf("notes order = %v, want %v", gotIDs, wantIDs)
+	}
+	if snap.Notes[0].Thread == nil || *snap.Notes[0].Thread != domain.ThreadResolved {
+		t.Fatalf("expected PRRC_3 thread=resolved, got %v", snap.Notes[0].Thread)
+	}
+	if snap.Notes[1].EditedAt == nil || *snap.Notes[1].EditedAt != "2026-12-01T09:30:00Z" {
+		t.Fatalf("expected IC_1 edited_at, got %v", snap.Notes[1].EditedAt)
+	}
+	if snap.Notes[2].Thread == nil || *snap.Notes[2].Thread != domain.ThreadUnresolved {
+		t.Fatalf("expected PRRC_1 thread=unresolved, got %v", snap.Notes[2].Thread)
+	}
+}
+
+func TestPipelineAggregationAndMergeStatuses(t *testing.T) {
+	cases := []struct {
+		name           string
+		overrides      map[string]any
+		repoOverrides  map[string]any
+		wantStatus     string
+		wantPipelineID int64
+		wantNilPipe    bool
+		wantHasCI      bool
+		wantVerdict    domain.Verdict
+		wantReasonSub  string
+	}{
+		{
+			name: "no workflows and no checks is READY project has no CI",
+			overrides: map[string]any{
+				"statusCheckRollup": nil,
+				"baseRef":           nil,
+				"reviewDecision":    nil,
+			},
+			repoOverrides: map[string]any{"workflows": nil},
+			wantNilPipe:   true,
+			wantHasCI:     false,
+			wantVerdict:   domain.VerdictReady,
+			wantReasonSub: "project has no CI",
+		},
+		{
+			name: "workflows exist but no checks yet is WAITING",
+			overrides: map[string]any{
+				"statusCheckRollup": nil,
+			},
+			wantNilPipe:   true,
+			wantHasCI:     true,
+			wantVerdict:   domain.VerdictWaiting,
+			wantReasonSub: "no pipeline for the head commit yet",
+		},
+		{
+			name: "running check outranks already failed check until finished",
+			overrides: map[string]any{
+				"statusCheckRollup": map[string]any{
+					"state": "PENDING",
+					"contexts": map[string]any{
+						"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil},
+						"nodes": []any{
+							map[string]any{"__typename": "CheckRun", "databaseId": 10, "name": "fail", "status": "COMPLETED", "conclusion": "FAILURE", "completedAt": "2026-12-01T10:00:00Z"},
+							map[string]any{"__typename": "CheckRun", "databaseId": 11, "name": "slow", "status": "IN_PROGRESS", "conclusion": nil, "completedAt": nil},
+						},
+					},
+				},
+			},
+			wantStatus:     "running",
+			wantPipelineID: 11,
+			wantHasCI:      true,
+			wantVerdict:    domain.VerdictWaiting,
+			wantReasonSub:  "pipeline 11 running",
+		},
+		{
+			name: "waiting deployment approval maps to manual",
+			overrides: map[string]any{
+				"statusCheckRollup": map[string]any{
+					"state": "PENDING",
+					"contexts": map[string]any{
+						"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil},
+						"nodes": []any{
+							map[string]any{"__typename": "CheckRun", "databaseId": 20, "name": "deploy", "status": "WAITING", "conclusion": nil},
+						},
+					},
+				},
+			},
+			wantStatus:     "manual",
+			wantPipelineID: 20,
+			wantHasCI:      true,
+			wantVerdict:    domain.VerdictNotMergeable,
+			wantReasonSub:  "waits on a manual job",
+		},
+		{
+			name: "canceled check run maps to canceled",
+			overrides: map[string]any{
+				"statusCheckRollup": map[string]any{
+					"state": "FAILURE",
+					"contexts": map[string]any{
+						"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil},
+						"nodes": []any{
+							map[string]any{"__typename": "CheckRun", "databaseId": 30, "name": "ci", "status": "COMPLETED", "conclusion": "CANCELLED", "completedAt": "2026-12-01T10:00:00Z"},
+						},
+					},
+				},
+			},
+			wantStatus:     "canceled",
+			wantPipelineID: 30,
+			wantHasCI:      true,
+			wantVerdict:    domain.VerdictPipelineFailed,
+			wantReasonSub:  "pipeline 30 canceled",
+		},
+		{
+			name: "legacy status context only uses id 0 and checks wording",
+			overrides: map[string]any{
+				"statusCheckRollup": map[string]any{
+					"state": "FAILURE",
+					"contexts": map[string]any{
+						"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil},
+						"nodes": []any{
+							map[string]any{"__typename": "StatusContext", "id": "SC_9", "context": "jenkins", "state": "FAILURE", "createdAt": "2026-12-01T10:00:00Z"},
+						},
+					},
+				},
+			},
+			wantStatus:     "failed",
+			wantPipelineID: 0,
+			wantHasCI:      true,
+			wantVerdict:    domain.VerdictPipelineFailed,
+			wantReasonSub:  "checks failed",
+		},
+		{
+			name:          "CONFLICTING maps to CONFLICTS",
+			overrides:     map[string]any{"mergeable": "CONFLICTING", "mergeStateStatus": "DIRTY"},
+			wantStatus:    "success",
+			wantHasCI:     true,
+			wantVerdict:   domain.VerdictConflicts,
+			wantReasonSub: "merge conflicts",
+		},
+		{
+			name:          "UNKNOWN mergeability maps to WAITING checking",
+			overrides:     map[string]any{"mergeable": "UNKNOWN", "mergeStateStatus": "UNKNOWN"},
+			wantStatus:    "success",
+			wantHasCI:     true,
+			wantVerdict:   domain.VerdictWaiting,
+			wantReasonSub: "merge status checking",
+		},
+		{
+			name:          "BEHIND maps to NOT_MERGEABLE behind",
+			overrides:     map[string]any{"mergeStateStatus": "BEHIND"},
+			wantStatus:    "success",
+			wantHasCI:     true,
+			wantVerdict:   domain.VerdictNotMergeable,
+			wantReasonSub: "merge status behind",
+		},
+		{
+			name:          "BLOCKED with CHANGES_REQUESTED maps to changes_requested",
+			overrides:     map[string]any{"mergeStateStatus": "BLOCKED", "reviewDecision": "CHANGES_REQUESTED"},
+			wantStatus:    "success",
+			wantHasCI:     true,
+			wantVerdict:   domain.VerdictNotMergeable,
+			wantReasonSub: "merge status changes_requested",
+		},
+		{
+			name:          "MERGED maps to MERGED_OR_CLOSED",
+			overrides:     map[string]any{"state": "MERGED"},
+			wantStatus:    "success",
+			wantHasCI:     true,
+			wantVerdict:   domain.VerdictMergedOrClosed,
+			wantReasonSub: "MR is merged",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(makePRPayload(tc.overrides, tc.repoOverrides))
+			}))
+			defer srv.Close()
+
+			snap, err := NewForge(NewClient(StaticTokenProvider{Token: Token{Value: "tok"}}, WithBaseURL(srv.URL))).
+				Read(context.Background(), testRef(t), mr.ReadOptions{})
+			if err != nil {
+				t.Fatalf("Read: %v", err)
+			}
+			if snap.ProjectHasPipelines != tc.wantHasCI {
+				t.Fatalf("ProjectHasPipelines = %v, want %v", snap.ProjectHasPipelines, tc.wantHasCI)
+			}
+			if tc.wantNilPipe {
+				if snap.Pipeline != nil {
+					t.Fatalf("expected nil pipeline, got %+v", snap.Pipeline)
+				}
+			} else {
+				if snap.Pipeline == nil {
+					t.Fatal("expected non-nil pipeline")
+				}
+				if snap.Pipeline.Status != tc.wantStatus {
+					t.Fatalf("pipeline status = %q, want %q", snap.Pipeline.Status, tc.wantStatus)
+				}
+				if tc.wantPipelineID > 0 && snap.Pipeline.ID != tc.wantPipelineID {
+					t.Fatalf("pipeline id = %d, want %d", snap.Pipeline.ID, tc.wantPipelineID)
+				}
+				if tc.wantStatus == "running" && snap.Pipeline.FinishedAt != nil {
+					t.Fatalf("running pipeline must have nil FinishedAt, got %v", *snap.Pipeline.FinishedAt)
+				}
+			}
+			mv := domain.Decide(*snap)
+			if mv.Verdict != tc.wantVerdict || !strings.Contains(mv.Reason, tc.wantReasonSub) {
+				t.Fatalf("Decide = %+v, want verdict=%s reason containing %q", mv, tc.wantVerdict, tc.wantReasonSub)
+			}
+		})
+	}
+}
+
+func TestForgeErrorMappingParity(t *testing.T) {
+	t.Run("empty token fails fast with zero network calls", func(t *testing.T) {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+		}))
+		defer srv.Close()
+
+		_, err := NewForge(NewClient(StaticTokenProvider{}, WithBaseURL(srv.URL))).
+			Read(context.Background(), testRef(t), mr.ReadOptions{})
+		var mrErr *domain.MrError
+		if !errors.As(err, &mrErr) || mrErr.Code != domain.ErrForgeUnavailable {
+			t.Fatalf("got %v, want FORGE_UNAVAILABLE", err)
+		}
+		if calls.Load() != 0 {
+			t.Fatalf("expected 0 HTTP calls, got %d", calls.Load())
+		}
+	})
+
+	cases := []struct {
+		name          string
+		status        int
+		body          any
+		wantCode      domain.ErrorCode
+		wantSubstring string
+	}{
+		{
+			name:          "HTTP 401 is FORGE_UNAVAILABLE with gh login hint",
+			status:        http.StatusUnauthorized,
+			body:          map[string]any{"message": "Bad credentials"},
+			wantCode:      domain.ErrForgeUnavailable,
+			wantSubstring: "gh auth login --hostname github.com",
+		},
+		{
+			name:     "HTTP 404 is NOT_FOUND",
+			status:   http.StatusNotFound,
+			body:     map[string]any{"message": "Not Found"},
+			wantCode: domain.ErrNotFound,
+		},
+		{
+			name:   "GraphQL NOT_FOUND error is NOT_FOUND",
+			status: http.StatusOK,
+			body: map[string]any{
+				"data":   map[string]any{"viewer": map[string]any{"login": "alice"}, "repository": map[string]any{"pullRequest": nil}},
+				"errors": []any{map[string]any{"type": "NOT_FOUND", "message": "Could not resolve to a PullRequest with the number of 42."}},
+			},
+			wantCode:      domain.ErrNotFound,
+			wantSubstring: "octocat/hello-world#42",
+		},
+		{
+			name:   "GraphQL FORBIDDEN error is FORGE_ERROR with verbatim message",
+			status: http.StatusOK,
+			body: map[string]any{
+				"data":   nil,
+				"errors": []any{map[string]any{"type": "FORBIDDEN", "message": "Resource not accessible by integration"}},
+			},
+			wantCode:      domain.ErrForgeError,
+			wantSubstring: "Resource not accessible by integration",
+		},
+		{
+			name:   "viewer null is FORGE_UNAVAILABLE",
+			status: http.StatusOK,
+			body: map[string]any{
+				"data": map[string]any{"viewer": nil, "repository": nil},
+			},
+			wantCode:      domain.ErrForgeUnavailable,
+			wantSubstring: "GITHUB_TOKEN",
+		},
+		{
+			name:          "empty headRefOid fails fast before pagination",
+			status:        http.StatusOK,
+			body:          makePRPayload(map[string]any{"headRefOid": "", "reviewThreads": map[string]any{"pageInfo": map[string]any{"hasNextPage": true, "endCursor": "c1"}, "nodes": []any{}}}, nil),
+			wantCode:      domain.ErrForgeError,
+			wantSubstring: "no head commit for octocat/hello-world#42",
+		},
+		{
+			name:     "HTTP 502 is FORGE_ERROR",
+			status:   http.StatusBadGateway,
+			body:     map[string]any{"message": "bad gateway"},
+			wantCode: domain.ErrForgeError,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_ = json.NewEncoder(w).Encode(tc.body)
+			}))
+			defer srv.Close()
+
+			_, err := NewForge(NewClient(StaticTokenProvider{Token: Token{Value: "tok"}}, WithBaseURL(srv.URL))).
+				Read(context.Background(), testRef(t), mr.ReadOptions{})
+			var mrErr *domain.MrError
+			if !errors.As(err, &mrErr) || mrErr.Code != tc.wantCode {
+				t.Fatalf("got %v, want %s", err, tc.wantCode)
+			}
+			if tc.wantSubstring != "" && !strings.Contains(mrErr.Message, tc.wantSubstring) {
+				t.Fatalf("error message %q missing %q", mrErr.Message, tc.wantSubstring)
+			}
+			if calls.Load() != 1 {
+				t.Fatalf("expected 1 HTTP call, got %d", calls.Load())
+			}
+		})
+	}
+}
+
+func TestParallelPaginationAndPerThreadComments(t *testing.T) {
+	// Barrier proves comments, reviews, reviewThreads, and checks paginate concurrently.
+	var (
+		mu             sync.Mutex
+		arrived        = 0
+		allReady       = make(chan struct{})
+		allParallelHit atomic.Bool
+	)
+	waitBarrier := func() {
+		mu.Lock()
+		arrived++
+		if arrived == 4 {
+			close(allReady)
+		}
+		mu.Unlock()
+		select {
+		case <-allReady:
+			allParallelHit.Store(true)
+		case <-time.After(2 * time.Second):
+		}
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req gqlReqPayload
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		w.Header().Set("Content-Type", "application/json")
+
+		switch {
+		case strings.Contains(req.Query, "comments(last: 100, before: $before)"):
+			waitBarrier()
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"repository": map[string]any{
+						"pullRequest": map[string]any{
+							"comments": map[string]any{
+								"pageInfo": map[string]any{"hasPreviousPage": false, "startCursor": nil},
+								"nodes": []any{
+									map[string]any{"id": "IC_old", "body": "old comment", "createdAt": "2026-12-01T08:00:00Z", "lastEditedAt": nil, "url": testPR + "#ic-old", "author": map[string]any{"login": "bob"}},
+								},
+							},
+						},
+					},
+				},
+			})
+
+		case strings.Contains(req.Query, "reviews(last: 100, before: $before)"):
+			waitBarrier()
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"repository": map[string]any{
+						"pullRequest": map[string]any{
+							"reviews": map[string]any{
+								"pageInfo": map[string]any{"hasPreviousPage": false, "startCursor": nil},
+								"nodes": []any{
+									map[string]any{"id": "PRR_old", "state": "COMMENTED", "body": "old review", "submittedAt": "2026-12-01T08:05:00Z", "createdAt": "2026-12-01T08:05:00Z", "lastEditedAt": nil, "url": testPR + "#prr-old", "author": map[string]any{"login": "carol"}},
+								},
+							},
+						},
+					},
+				},
+			})
+
+		case strings.Contains(req.Query, "reviewThreads(first: 100, after: $after)"):
+			waitBarrier()
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"repository": map[string]any{
+						"pullRequest": map[string]any{
+							"reviewThreads": map[string]any{
+								"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil},
+								"nodes": []any{
+									map[string]any{
+										"id": "PRRT_p2", "isResolved": false, "path": "b.go",
+										"comments": map[string]any{
+											"pageInfo": map[string]any{"hasNextPage": true, "endCursor": "tc1"},
+											"nodes": []any{
+												map[string]any{"id": "PRRC_t2_1", "state": "SUBMITTED", "body": "thread 2 first", "createdAt": "2026-12-01T09:00:00Z", "lastEditedAt": nil, "url": testPR + "#r21", "path": "b.go", "author": map[string]any{"login": "bob"}},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			})
+
+		case strings.Contains(req.Query, "contexts(first: 100, after: $after)"):
+			waitBarrier()
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"repository": map[string]any{
+						"pullRequest": map[string]any{
+							"statusCheckRollup": map[string]any{
+								"contexts": map[string]any{
+									"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil},
+									"nodes": []any{
+										map[string]any{"__typename": "CheckRun", "databaseId": 502, "name": "page2-fail", "status": "COMPLETED", "conclusion": "FAILURE", "completedAt": "2026-12-01T10:10:00Z", "detailsUrl": "https://github.com/octocat/hello-world/runs/502"},
+									},
+								},
+							},
+						},
+					},
+				},
+			})
+
+		case strings.Contains(req.Query, "node(id: $id)"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"node": map[string]any{
+						"comments": map[string]any{
+							"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil},
+							"nodes": []any{
+								map[string]any{"id": "PRRC_t2_2", "state": "SUBMITTED", "body": "thread 2 reply", "createdAt": "2026-12-01T09:10:00Z", "lastEditedAt": nil, "url": testPR + "#r22", "path": "b.go", "author": map[string]any{"login": "alice"}},
+							},
+						},
+					},
+				},
+			})
+
+		default:
+			_ = json.NewEncoder(w).Encode(makePRPayload(map[string]any{
+				"statusCheckRollup": map[string]any{
+					"state": "FAILURE",
+					"contexts": map[string]any{
+						"pageInfo": map[string]any{"hasNextPage": true, "endCursor": "chk1"},
+						"nodes": []any{
+							map[string]any{"__typename": "CheckRun", "databaseId": 501, "name": "page1-ok", "status": "COMPLETED", "conclusion": "SUCCESS", "completedAt": "2026-12-01T10:00:00Z"},
+						},
+					},
+				},
+				"comments": map[string]any{
+					"pageInfo": map[string]any{"hasPreviousPage": true, "startCursor": "c1"},
+					"nodes": []any{
+						map[string]any{"id": "IC_new", "body": "new comment", "createdAt": "2026-12-01T10:00:00Z", "lastEditedAt": nil, "url": testPR + "#ic-new", "author": map[string]any{"login": "bob"}},
+					},
+				},
+				"reviews": map[string]any{
+					"pageInfo": map[string]any{"hasPreviousPage": true, "startCursor": "r1"},
+					"nodes": []any{
+						map[string]any{"id": "PRR_new", "state": "COMMENTED", "body": "new review", "submittedAt": "2026-12-01T10:01:00Z", "createdAt": "2026-12-01T10:01:00Z", "lastEditedAt": nil, "url": testPR + "#prr-new", "author": map[string]any{"login": "carol"}},
+					},
+				},
+				"reviewThreads": map[string]any{
+					"pageInfo": map[string]any{"hasNextPage": true, "endCursor": "t1"},
+					"nodes": []any{
+						map[string]any{
+							"id": "PRRT_p1", "isResolved": false, "path": "a.go",
+							"comments": map[string]any{
+								"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil},
+								"nodes": []any{
+									map[string]any{"id": "PRRC_t1", "state": "SUBMITTED", "body": "thread 1", "createdAt": "2026-12-01T08:30:00Z", "lastEditedAt": nil, "url": testPR + "#r1", "path": "a.go", "author": map[string]any{"login": "bob"}},
+								},
+							},
+						},
+					},
+				},
+			}, nil))
+		}
+	}))
+	defer srv.Close()
+
+	snap, err := NewForge(NewClient(StaticTokenProvider{Token: Token{Value: "tok"}}, WithBaseURL(srv.URL))).
+		Read(context.Background(), testRef(t), mr.ReadOptions{NotesAfter: "2026-12-01T09:00:00Z"})
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	if !allParallelHit.Load() {
+		t.Fatal("expected comments, reviews, reviewThreads, and checks to paginate concurrently")
+	}
+	if snap.Pipeline == nil || snap.Pipeline.Status != "failed" || len(snap.Pipeline.FailedJobs) != 1 || snap.Pipeline.FailedJobs[0].Name != "page2-fail" {
+		t.Fatalf("unexpected paginated pipeline: %+v", snap.Pipeline)
+	}
+	if len(snap.UnresolvedThreads) != 2 {
+		t.Fatalf("expected 2 unresolved threads across pages, got %+v", snap.UnresolvedThreads)
+	}
+	wantNoteIDs := []string{"IC_old", "PRR_old", "PRRC_t1", "PRRC_t2_1", "PRRC_t2_2", "IC_new", "PRR_new"}
+	gotNoteIDs := make([]string, len(snap.Notes))
+	for i, n := range snap.Notes {
+		gotNoteIDs[i] = n.ID
+	}
+	if !slices.Equal(gotNoteIDs, wantNoteIDs) {
+		t.Fatalf("paginated notes = %v, want %v", gotNoteIDs, wantNoteIDs)
+	}
+}

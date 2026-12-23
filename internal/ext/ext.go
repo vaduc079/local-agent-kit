@@ -226,7 +226,7 @@ func isValidName(cmd string) bool {
 
 func isBuiltin(cmd string) bool {
 	switch cmd {
-	case "agent", "mr", "merge-request", "mcp":
+	case "agent", "mr", "merge-request", "pr", "pull-request", "mcp":
 		return true
 	default:
 		return false

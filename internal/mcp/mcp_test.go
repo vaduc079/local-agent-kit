@@ -269,10 +269,11 @@ func TestDetectRuntimeBeforeArgDecodeAndMRWithoutRexBlock(t *testing.T) {
 		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"agent_inspect","arguments":{"id":42}}}`,
 		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"agent_close","arguments":{}}}`,
 		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"mr_inspect","arguments":{"url":"https://gitlab.com/g/p/-/merge_requests/7"}}}`,
+		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"mr_inspect","arguments":{"url":"https://github.com/octocat/hello-world/pull/7"}}}`,
 	)
 
-	if len(resps) != 5 {
-		t.Fatalf("len(resps) = %d, want 5", len(resps))
+	if len(resps) != 6 {
+		t.Fatalf("len(resps) = %d, want 6", len(resps))
 	}
 	for i := range 4 {
 		res := resps[i]["result"].(map[string]any)
@@ -286,15 +287,17 @@ func TestDetectRuntimeBeforeArgDecodeAndMRWithoutRexBlock(t *testing.T) {
 		assertContentMatchesStructured(t, res)
 	}
 
-	mrRes := resps[4]["result"].(map[string]any)
-	if mrRes["isError"] != false {
-		t.Fatalf("mr_inspect failed without REX_BLOCK: %v", mrRes)
+	for _, idx := range []int{4, 5} {
+		mrRes := resps[idx]["result"].(map[string]any)
+		if mrRes["isError"] != false {
+			t.Fatalf("mr_inspect[%d] failed without REX_BLOCK: %v", idx, mrRes)
+		}
+		sc := mrRes["structuredContent"].(map[string]any)
+		if sc["head"] != "abc123" {
+			t.Fatalf("mr_inspect[%d] head = %v, want abc123", idx, sc["head"])
+		}
+		assertContentMatchesStructured(t, mrRes)
 	}
-	sc := mrRes["structuredContent"].(map[string]any)
-	if sc["head"] != "abc123" {
-		t.Fatalf("mr_inspect head = %v, want abc123", sc["head"])
-	}
-	assertContentMatchesStructured(t, mrRes)
 }
 
 func TestAllFiveToolsHappyAndErrorPaths(t *testing.T) {

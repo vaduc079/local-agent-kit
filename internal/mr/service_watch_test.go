@@ -442,3 +442,36 @@ func TestWatchAlwaysRunsFullReadAndWakesOnEveryChange(t *testing.T) {
 		t.Fatalf("unexpected forge calls: %+v", calls)
 	}
 }
+
+func TestForgeRouterDispatchesByForgeKind(t *testing.T) {
+	gl := &fakeForge{responses: []fakeForgeResponse{{snap: sampleSnap("gl-head")}}}
+	gh := &fakeForge{responses: []fakeForgeResponse{{snap: sampleSnap("gh-head")}}}
+	router := NewForgeRouter(map[domain.ForgeKind]Forge{
+		domain.ForgeGitLab: gl,
+		domain.ForgeGitHub: gh,
+	})
+
+	glRef, err := domain.ParseMrRef("https://gitlab.com/g/p/-/merge_requests/1")
+	if err != nil {
+		t.Fatalf("ParseMrRef gitlab: %v", err)
+	}
+	ghRef, err := domain.ParseMrRef("https://github.com/o/r/pull/2")
+	if err != nil {
+		t.Fatalf("ParseMrRef github: %v", err)
+	}
+
+	s1, err := router.Read(context.Background(), glRef, ReadOptions{})
+	if err != nil || s1.Head != "gl-head" {
+		t.Fatalf("gitlab dispatch: snap=%+v err=%v", s1, err)
+	}
+	s2, err := router.Read(context.Background(), ghRef, ReadOptions{})
+	if err != nil || s2.Head != "gh-head" {
+		t.Fatalf("github dispatch: snap=%+v err=%v", s2, err)
+	}
+
+	_, err = router.Read(context.Background(), domain.MrRef{Forge: "bitbucket"}, ReadOptions{})
+	var mrErr *domain.MrError
+	if !errors.As(err, &mrErr) || mrErr.Code != domain.ErrInvalidArgument {
+		t.Fatalf("expected INVALID_ARGUMENT for unsupported forge, got %v", err)
+	}
+}

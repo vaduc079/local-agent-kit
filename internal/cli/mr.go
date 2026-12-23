@@ -129,23 +129,23 @@ func (a *App) runMRWatch(ctx context.Context, args []string) int {
 	return 0
 }
 
-const mrHelp = `Inspect and watch GitLab merge requests.
+const mrHelp = `Inspect and watch GitLab merge requests and GitHub pull requests.
 
 Usage:
   lak mr <command> [arguments]
 
 Commands:
-  inspect        Show a merge request's state, pipeline, threads and merge verdict now.
-  watch          Wait until a merge request changes, then print the changes. Exits 0 woke, 3 timed out.
+  inspect        Show a merge/pull request's state, pipeline/checks, threads and merge verdict now.
+  watch          Wait until a merge/pull request changes, then print the changes. Exits 0 woke, 3 timed out.
 `
 
-const mrInspectHelp = `Show a merge request's state, pipeline, threads and merge verdict now.
+const mrInspectHelp = `Show a merge/pull request's state, pipeline/checks, threads and merge verdict now.
 
 Usage:
   lak mr inspect <url>
 `
 
-const mrWatchHelp = `Wait until a merge request changes, then print the changes. Exits 0 woke, 3 timed out.
+const mrWatchHelp = `Wait until a merge/pull request changes, then print the changes. Exits 0 woke, 3 timed out.
 
 Usage:
   lak mr watch <url> [--since <cursor>] [--timeout <duration>] [--interval <duration>]

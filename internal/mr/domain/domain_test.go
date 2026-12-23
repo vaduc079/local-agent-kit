@@ -16,23 +16,39 @@ func threadPtr(s ThreadStatus) *ThreadStatus { return &s }
 func TestParseMrRef(t *testing.T) {
 	valid := []struct {
 		raw     string
+		forge   ForgeKind
 		project string
 		iid     int64
 	}{
 		{
 			raw:     "https://gitlab.com/group/project/-/merge_requests/42",
+			forge:   ForgeGitLab,
 			project: "group/project",
 			iid:     42,
 		},
 		{
 			raw:     "https://gitlab.com/group/sub.1/proj_2-name/-/merge_requests/9999999999",
+			forge:   ForgeGitLab,
 			project: "group/sub.1/proj_2-name",
 			iid:     9999999999,
 		},
 		{
 			raw:     "https://gitlab.com/a/b/c/d/-/merge_requests/1",
+			forge:   ForgeGitLab,
 			project: "a/b/c/d",
 			iid:     1,
+		},
+		{
+			raw:     "https://github.com/octocat/hello-world/pull/42",
+			forge:   ForgeGitHub,
+			project: "octocat/hello-world",
+			iid:     42,
+		},
+		{
+			raw:     "https://github.com/org_1/repo.name-2/pull/9999999999",
+			forge:   ForgeGitHub,
+			project: "org_1/repo.name-2",
+			iid:     9999999999,
 		},
 	}
 	for _, tc := range valid {
@@ -40,14 +56,15 @@ func TestParseMrRef(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ParseMrRef(%q) unexpected error: %v", tc.raw, err)
 		}
-		if ref.URL != tc.raw || ref.Project != tc.project || ref.IID != tc.iid {
-			t.Fatalf("ParseMrRef(%q) = %+v, want project=%q iid=%d", tc.raw, ref, tc.project, tc.iid)
+		if ref.Forge != tc.forge || ref.URL != tc.raw || ref.Project != tc.project || ref.IID != tc.iid {
+			t.Fatalf("ParseMrRef(%q) = %+v, want forge=%s project=%q iid=%d", tc.raw, ref, tc.forge, tc.project, tc.iid)
 		}
 	}
 
 	invalid := []string{
 		"",
 		"http://gitlab.com/group/project/-/merge_requests/42",
+		"http://github.com/owner/repo/pull/42",
 		"https://example.com/group/project/-/merge_requests/42",
 		"https://gitlab.com/project/-/merge_requests/42",
 		"https://gitlab.com/group/project/-/merge_requests/0",
@@ -69,6 +86,19 @@ func TestParseMrRef(t *testing.T) {
 		"https://gitlab.com/group/..project/../-/merge_requests/42",
 		"https://gitlab.com/group/project%20name/-/merge_requests/42",
 		"https://gitlab.com/group/projéct/-/merge_requests/42",
+		"https://github.com/onlyowner/pull/42",
+		"https://github.com/a/b/c/pull/42",
+		"https://github.com/owner/repo/issues/42",
+		"https://github.com/owner/repo/pull/0",
+		"https://github.com/owner/repo/pull/01",
+		"https://github.com/owner/repo/pull/10000000000",
+		"https://github.com/owner/repo/pull/42/files",
+		"https://github.com/owner/repo/pull/42?w=1",
+		"https://github.com/owner/repo/pull/42#issuecomment-1",
+		"https://github.com/owner/../pull/42",
+		"https://github.com/./repo/pull/42",
+		"https://github.com/owner/repo/-/merge_requests/42",
+		"https://gitlab.com/owner/repo/pull/42",
 	}
 	for _, raw := range invalid {
 		_, err := ParseMrRef(raw)
@@ -214,6 +244,26 @@ func TestDecide(t *testing.T) {
 			name:   "blocked_status",
 			mutate: func(s *MrSnapshot) { s.DetailedMergeStatus = "blocked_status" },
 			want:   MergeVerdict{VerdictNotMergeable, "merge status blocked_status"},
+		},
+		{
+			name:   "zero pipeline id uses checks wording for failed",
+			mutate: func(s *MrSnapshot) { p := *s.Pipeline; p.ID = 0; p.Status = "failed"; s.Pipeline = &p },
+			want:   MergeVerdict{VerdictPipelineFailed, "checks failed"},
+		},
+		{
+			name:   "zero pipeline id uses checks wording for manual",
+			mutate: func(s *MrSnapshot) { p := *s.Pipeline; p.ID = 0; p.Status = "manual"; s.Pipeline = &p },
+			want:   MergeVerdict{VerdictNotMergeable, "checks wait on a manual job"},
+		},
+		{
+			name:   "zero pipeline id uses checks wording for running",
+			mutate: func(s *MrSnapshot) { p := *s.Pipeline; p.ID = 0; p.Status = "running"; s.Pipeline = &p },
+			want:   MergeVerdict{VerdictWaiting, "checks running"},
+		},
+		{
+			name:   "zero pipeline id uses checks wording for ready",
+			mutate: func(s *MrSnapshot) { p := *s.Pipeline; p.ID = 0; p.Status = "success"; s.Pipeline = &p },
+			want:   MergeVerdict{VerdictReady, "mergeable; checks success"},
 		},
 	}
 	for _, tc := range cases {
