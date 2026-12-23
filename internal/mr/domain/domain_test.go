@@ -50,6 +50,18 @@ func TestParseMrRef(t *testing.T) {
 			project: "org_1/repo.name-2",
 			iid:     9999999999,
 		},
+		{
+			raw:     "https://github.com/wei/pull/pull/42",
+			forge:   ForgeGitHub,
+			project: "wei/pull",
+			iid:     42,
+		},
+		{
+			raw:     "https://github.com/pull/pull/pull/1",
+			forge:   ForgeGitHub,
+			project: "pull/pull",
+			iid:     1,
+		},
 	}
 	for _, tc := range valid {
 		ref, err := ParseMrRef(tc.raw)

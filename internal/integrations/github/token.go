@@ -111,17 +111,17 @@ func (p *DefaultTokenProvider) resolveUncached(ctx context.Context) Token {
 }
 
 func (p *DefaultTokenProvider) configPaths() []string {
+	if dir := p.getenv("GH_CONFIG_DIR"); dir != "" {
+		return []string{filepath.Join(dir, "hosts.yml")}
+	}
 	var paths []string
-	seen := make(map[string]struct{}, 4)
+	seen := make(map[string]struct{}, 3)
 	add := func(path string) {
 		if _, dup := seen[path]; dup {
 			return
 		}
 		seen[path] = struct{}{}
 		paths = append(paths, path)
-	}
-	if dir := p.getenv("GH_CONFIG_DIR"); dir != "" {
-		add(filepath.Join(dir, "hosts.yml"))
 	}
 	if xdg := p.getenv("XDG_CONFIG_HOME"); xdg != "" {
 		add(filepath.Join(xdg, "gh", "hosts.yml"))
@@ -241,6 +241,8 @@ func parseGhHostsYAML(content, targetHost string) (Token, bool) {
 		if tok := userTokens[activeUser]; tok != "" {
 			return Token{Value: tok}, true
 		}
+		// Never fall back to another account's plaintext token when the active user's token is in the keyring.
+		return Token{}, false
 	}
 	if len(userTokens) == 1 {
 		for _, tok := range userTokens {

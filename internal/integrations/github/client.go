@@ -91,17 +91,17 @@ const (
 	gqlCheckContextFields = `__typename
   ... on CheckRun {
     databaseId name status conclusion completedAt detailsUrl url
-    checkSuite { databaseId workflowRun { databaseId url } }
+    checkSuite { databaseId workflowRun { databaseId } }
   }
   ... on StatusContext {
-    id context state targetUrl createdAt updatedAt
+    context state targetUrl createdAt updatedAt
   }`
 	gqlChecksFields         = `pageInfo { hasNextPage endCursor } nodes { ` + gqlCheckContextFields + ` }`
 	gqlCommentFields        = `id body createdAt lastEditedAt url author { login }`
 	gqlCommentsFields       = `pageInfo { hasPreviousPage startCursor } nodes { ` + gqlCommentFields + ` }`
 	gqlReviewFields         = `id state body submittedAt createdAt lastEditedAt url author { login }`
 	gqlReviewsFields        = `pageInfo { hasPreviousPage startCursor } nodes { ` + gqlReviewFields + ` }`
-	gqlThreadCommentFields  = `id state body createdAt lastEditedAt url path author { login }`
+	gqlThreadCommentFields  = `id state body publishedAt createdAt lastEditedAt url path author { login }`
 	gqlThreadCommentsFields = `pageInfo { hasNextPage endCursor } nodes { ` + gqlThreadCommentFields + ` }`
 	gqlThreadsFields        = `pageInfo { hasNextPage endCursor }
   nodes { id isResolved path comments(first: 100) { ` + gqlThreadCommentsFields + ` } }`
@@ -114,7 +114,7 @@ const (
       state isDraft headRefOid checksUrl mergeable mergeStateStatus reviewDecision
       baseRef { refUpdateRule { requiredApprovingReviewCount requiredStatusCheckContexts } }
       latestOpinionatedReviews(first: 100) { nodes { state author { login } } }
-      statusCheckRollup { state contexts(first: 100) { ` + gqlChecksFields + ` } }
+      statusCheckRollup { contexts(first: 100) { ` + gqlChecksFields + ` } }
       comments(last: 100) { ` + gqlCommentsFields + ` }
       reviews(last: 100) { ` + gqlReviewsFields + ` }
       reviewThreads(first: 100) { ` + gqlThreadsFields + ` }
@@ -143,8 +143,6 @@ const (
 }`
 )
 
-// GraphQL response models.
-
 type GQLAuthor struct {
 	Login string `json:"login"`
 }
@@ -162,12 +160,10 @@ type GQLCheckContext struct {
 		DatabaseID  *int64 `json:"databaseId"`
 		WorkflowRun *struct {
 			DatabaseID *int64 `json:"databaseId"`
-			URL        string `json:"url"`
 		} `json:"workflowRun"`
 	} `json:"checkSuite"`
 
 	// StatusContext fields
-	ID        string  `json:"id"`
 	Context   string  `json:"context"`
 	State     string  `json:"state"`
 	TargetURL *string `json:"targetUrl"`
@@ -223,6 +219,7 @@ type GQLThreadComment struct {
 	ID           string     `json:"id"`
 	State        string     `json:"state"`
 	Body         string     `json:"body"`
+	PublishedAt  *string    `json:"publishedAt"`
 	CreatedAt    string     `json:"createdAt"`
 	LastEditedAt *string    `json:"lastEditedAt"`
 	URL          string     `json:"url"`
@@ -276,7 +273,6 @@ type gqlPullRequest struct {
 		Nodes []GQLOpinionatedReview `json:"nodes"`
 	} `json:"latestOpinionatedReviews"`
 	StatusCheckRollup *struct {
-		State    string         `json:"state"`
 		Contexts *gqlChecksPage `json:"contexts"`
 	} `json:"statusCheckRollup"`
 	Comments      *gqlCommentsPage `json:"comments"`
@@ -500,13 +496,11 @@ func (c *Client) PullRequest(ctx context.Context, owner, repo string, number int
 		return nil, firstErr
 	}
 
-	// Flatten comment & review pages in reverse page order (oldest first).
 	flatComments := flattenReversed(commentPages)
 	flatReviews := flattenReversed(reviewPages)
 	flatChecks := flattenForward(checkPages)
 	rawThreads := flattenForward(threadPages)
 
-	// Paginate any thread that has more than 100 comments (concurrently).
 	threads := make([]ReviewThreadRead, len(rawThreads))
 	tctx, cancelThreads := context.WithCancel(ctx)
 	defer cancelThreads()
@@ -839,7 +833,7 @@ func (c *Client) graphql(ctx context.Context, what, query string, variables map[
 		return &GitHubError{Kind: KindFailed, Message: err.Error()}
 	}
 
-	body, statusCode, err := c.doAuthedRequest(ctx, http.MethodPost, c.baseURL+"/graphql", reqBody)
+	body, statusCode, err := c.postGraphQL(ctx, reqBody)
 	if err != nil {
 		return err
 	}
@@ -887,49 +881,27 @@ func (c *Client) graphql(ctx context.Context, what, query string, variables map[
 	return nil
 }
 
-func (c *Client) requireToken(ctx context.Context) (Token, error) {
+func (c *Client) postGraphQL(ctx context.Context, reqBody []byte) ([]byte, int, error) {
 	if c.tokens == nil {
-		return Token{}, &GitHubError{Kind: KindUnavailable, Message: NotLoggedInMessage}
+		return nil, 0, &GitHubError{Kind: KindUnavailable, Message: NotLoggedInMessage}
 	}
 	tok, err := c.tokens.Resolve(ctx)
 	if err != nil {
-		return Token{}, &GitHubError{Kind: KindFailed, Message: err.Error()}
+		return nil, 0, &GitHubError{Kind: KindFailed, Message: err.Error()}
 	}
 	if tok.Value == "" {
-		return Token{}, &GitHubError{Kind: KindUnavailable, Message: NotLoggedInMessage}
-	}
-	return tok, nil
-}
-
-func (c *Client) doAuthedRequest(ctx context.Context, method, rawURL string, reqBody []byte) ([]byte, int, error) {
-	tok, err := c.requireToken(ctx)
-	if err != nil {
-		return nil, 0, err
+		return nil, 0, &GitHubError{Kind: KindUnavailable, Message: NotLoggedInMessage}
 	}
 
-	var bodyReader io.Reader
-	if reqBody != nil {
-		bodyReader = bytes.NewReader(reqBody)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, rawURL, bodyReader)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/graphql", bytes.NewReader(reqBody))
 	if err != nil {
 		return nil, 0, &GitHubError{Kind: KindFailed, Message: err.Error()}
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+tok.Value)
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "lak")
-	if reqBody != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
 
-	body, statusCode, err := c.doHTTP(req)
-	if statusCode == http.StatusUnauthorized {
-		c.invalidateToken()
-	}
-	return body, statusCode, err
-}
-
-func (c *Client) doHTTP(req *http.Request) ([]byte, int, error) {
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, 0, &GitHubError{Kind: KindFailed, Message: err.Error()}
@@ -943,13 +915,13 @@ func (c *Client) doHTTP(req *http.Request) ([]byte, int, error) {
 	if len(body) > maxResponseBytes {
 		return nil, resp.StatusCode, &GitHubError{Kind: KindFailed, Message: "github api response exceeded 16 MiB limit"}
 	}
-
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return body, resp.StatusCode, nil
 	}
 
 	detail := fmt.Sprintf("github api failed (HTTP %d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	if resp.StatusCode == http.StatusUnauthorized {
+		c.invalidateToken()
 		return nil, resp.StatusCode, &GitHubError{Kind: KindUnavailable, Message: NotLoggedInMessage + " " + detail}
 	}
 	if resp.StatusCode == http.StatusNotFound {
@@ -1052,6 +1024,11 @@ func validateThreadCommentsTimestamps(nodes []GQLThreadComment) error {
 	for _, n := range nodes {
 		if err := validateTimestampFields(n.CreatedAt, n.LastEditedAt); err != nil {
 			return err
+		}
+		if n.PublishedAt != nil && *n.PublishedAt != "" {
+			if _, err := shared.ParseTimestamp(*n.PublishedAt); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

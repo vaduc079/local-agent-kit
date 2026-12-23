@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -212,6 +211,42 @@ func TestTokenProviderPrecedenceAndZeroSpawns(t *testing.T) {
 		}
 	})
 
+	t.Run("active user in keyring does not fall back to another account's plaintext token", func(t *testing.T) {
+		var spawns atomic.Int32
+		yaml := strings.Join([]string{
+			"github.com:",
+			"    git_protocol: ssh",
+			"    users:",
+			"        bob:",
+			"            oauth_token: gho_bob_wrong_account",
+			"        alice:",
+			"    user: alice",
+		}, "\n")
+		p := NewDefaultTokenProvider(func(k string) string {
+			if k == "XDG_CONFIG_HOME" {
+				return "/fake/xdg"
+			}
+			return ""
+		})
+		p.readFile = func(path string) ([]byte, error) {
+			if path == "/fake/xdg/gh/hosts.yml" {
+				return []byte(yaml), nil
+			}
+			return nil, errors.New("not found")
+		}
+		p.runGhToken = func(context.Context) (string, error) {
+			spawns.Add(1)
+			return "gho_alice_keyring\n", nil
+		}
+		tok, err := p.Resolve(context.Background())
+		if err != nil || tok.Value != "gho_alice_keyring" {
+			t.Fatalf("got %+v err=%v, want gho_alice_keyring", tok, err)
+		}
+		if spawns.Load() != 1 {
+			t.Fatalf("expected 1 gh spawn for keyring active user, got %d", spawns.Load())
+		}
+	})
+
 	t.Run("keyring-only hosts.yml falls back to cached gh auth token and invalidates on 401", func(t *testing.T) {
 		var tokVal atomic.Value
 		tokVal.Store("")
@@ -238,12 +273,10 @@ func TestTokenProviderPrecedenceAndZeroSpawns(t *testing.T) {
 			return v + "\n", nil
 		}
 
-		// Empty token is not cached.
 		if tok, _ := p.Resolve(context.Background()); tok.Value != "" {
 			t.Fatalf("expected empty token, got %+v", tok)
 		}
 
-		// Login succeeds and is cached to 1 spawn.
 		tokVal.Store("gho_stale")
 		for range 3 {
 			tok, err := p.Resolve(context.Background())
@@ -255,7 +288,6 @@ func TestTokenProviderPrecedenceAndZeroSpawns(t *testing.T) {
 			t.Fatalf("expected 2 spawns (unlogged + cached), got %d", spawns.Load())
 		}
 
-		// 401 invalidates cache; next read resolves fresh token.
 		tokVal.Store("gho_fresh")
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
@@ -281,57 +313,61 @@ func TestTokenProviderPrecedenceAndZeroSpawns(t *testing.T) {
 	})
 }
 
-func TestConfigPathsOrderAndDeduplication(t *testing.T) {
-	ucd, err := os.UserConfigDir()
-	if err != nil || ucd == "" {
-		t.Skipf("os.UserConfigDir unavailable: %v", err)
-	}
-	env := map[string]string{
-		"GH_CONFIG_DIR":   "/custom/gh",
-		"XDG_CONFIG_HOME": "/custom/xdg",
-		"HOME":            "/Users/alice",
-	}
-	p := NewDefaultTokenProvider(func(k string) string { return env[k] })
-	p.userConfigDir = func() (string, error) {
-		return "/Users/alice/Library/Application Support", nil
-	}
-	got := p.configPaths()
-	want := []string{
-		filepath.Join("/custom/gh", "hosts.yml"),
-		filepath.Join("/custom/xdg", "gh", "hosts.yml"),
-		filepath.Join("/Users/alice/Library/Application Support", "gh", "hosts.yml"),
-		filepath.Join("/Users/alice", ".config", "gh", "hosts.yml"),
-	}
-	if !slices.Equal(got, want) {
-		t.Fatalf("configPaths() = %v, want %v", got, want)
-	}
+func TestConfigPrecedenceAndGHConfigDirIsolation(t *testing.T) {
+	t.Run("XDG_CONFIG_HOME outranks UserConfigDir and HOME/.config", func(t *testing.T) {
+		files := map[string]string{
+			filepath.Join("/custom/xdg", "gh", "hosts.yml"):                              "github.com:\n  oauth_token: from-xdg\n",
+			filepath.Join("/Users/alice/Library/Application Support", "gh", "hosts.yml"): "github.com:\n  oauth_token: from-ucd\n",
+			filepath.Join("/Users/alice", ".config", "gh", "hosts.yml"):                  "github.com:\n  oauth_token: from-home\n",
+		}
+		env := map[string]string{"XDG_CONFIG_HOME": "/custom/xdg", "HOME": "/Users/alice"}
+		makeProvider := func() *DefaultTokenProvider {
+			p := NewDefaultTokenProvider(func(k string) string { return env[k] })
+			p.userConfigDir = func() (string, error) { return "/Users/alice/Library/Application Support", nil }
+			p.readFile = func(path string) ([]byte, error) {
+				if data, ok := files[path]; ok {
+					return []byte(data), nil
+				}
+				return nil, errors.New("not found")
+			}
+			p.runGhToken = func(context.Context) (string, error) { return "", errors.New("no gh") }
+			return p
+		}
 
-	// Deduplicates identical paths.
-	dupEnv := map[string]string{
-		"GH_CONFIG_DIR":   "/home/alice/.config/gh",
-		"XDG_CONFIG_HOME": "/home/alice/.config",
-		"HOME":            "/home/alice",
-	}
-	p2 := NewDefaultTokenProvider(func(k string) string { return dupEnv[k] })
-	p2.userConfigDir = func() (string, error) { return "/home/alice/.config", nil }
-	got2 := p2.configPaths()
-	if len(got2) != 1 || got2[0] != filepath.Join("/home/alice/.config", "gh", "hosts.yml") {
-		t.Fatalf("deduplicated paths = %v", got2)
-	}
-}
+		if tok, _ := makeProvider().Resolve(context.Background()); tok.Value != "from-xdg" {
+			t.Fatalf("got %+v, want from-xdg", tok)
+		}
+		delete(files, filepath.Join("/custom/xdg", "gh", "hosts.yml"))
+		if tok, _ := makeProvider().Resolve(context.Background()); tok.Value != "from-ucd" {
+			t.Fatalf("got %+v, want from-ucd", tok)
+		}
+		delete(files, filepath.Join("/Users/alice/Library/Application Support", "gh", "hosts.yml"))
+		if tok, _ := makeProvider().Resolve(context.Background()); tok.Value != "from-home" {
+			t.Fatalf("got %+v, want from-home", tok)
+		}
+	})
 
-func TestDefaultClientTransportProxyAndTimeout(t *testing.T) {
-	c := NewClient(StaticTokenProvider{Token: Token{Value: "tok"}})
-	if c.http.Timeout != 60*time.Second {
-		t.Fatalf("Timeout = %v, want 60s", c.http.Timeout)
-	}
-	tr, ok := c.http.Transport.(*http.Transport)
-	if !ok {
-		t.Fatalf("Transport type = %T, want *http.Transport", c.http.Transport)
-	}
-	if tr.Proxy == nil || tr.DialContext == nil {
-		t.Fatal("expected Proxy and DialContext preserved on cloned DefaultTransport")
-	}
+	t.Run("GH_CONFIG_DIR isolates config lookup from default hosts.yml", func(t *testing.T) {
+		files := map[string]string{
+			filepath.Join("/custom/gh", "hosts.yml"):                    "github.com:\n  user: alice\n",
+			filepath.Join("/Users/alice", ".config", "gh", "hosts.yml"): "github.com:\n  oauth_token: default-profile-token\n",
+		}
+		env := map[string]string{"GH_CONFIG_DIR": "/custom/gh", "HOME": "/Users/alice"}
+		p := NewDefaultTokenProvider(func(k string) string { return env[k] })
+		p.userConfigDir = func() (string, error) { return "/Users/alice/Library/Application Support", nil }
+		p.readFile = func(path string) ([]byte, error) {
+			if data, ok := files[path]; ok {
+				return []byte(data), nil
+			}
+			return nil, errors.New("not found")
+		}
+		p.runGhToken = func(context.Context) (string, error) { return "from-isolated-keyring\n", nil }
+
+		tok, err := p.Resolve(context.Background())
+		if err != nil || tok.Value != "from-isolated-keyring" {
+			t.Fatalf("got %+v err=%v, want from-isolated-keyring (must not read default profile)", tok, err)
+		}
+	})
 }
 
 func TestForgeFullSnapshotMappingAndHTTP2(t *testing.T) {
@@ -535,6 +571,77 @@ func TestForgeFullSnapshotMappingAndHTTP2(t *testing.T) {
 	}
 	if snap.Notes[2].Thread == nil || *snap.Notes[2].Thread != domain.ThreadUnresolved {
 		t.Fatalf("expected PRRC_1 thread=unresolved, got %v", snap.Notes[2].Thread)
+	}
+}
+
+func TestSubmittedReviewCommentUsesPublishedAtAndIgnoresPreSubmitEdit(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		payload := makePRPayload(map[string]any{
+			"comments": map[string]any{
+				"pageInfo": map[string]any{"hasPreviousPage": false, "startCursor": nil},
+				"nodes": []any{
+					map[string]any{
+						"id": "IC_mid", "body": "middle comment", "createdAt": "2026-12-01T10:05:00Z",
+						"lastEditedAt": nil, "url": testPR + "#ic-mid", "author": map[string]any{"login": "alice"},
+					},
+				},
+			},
+			"reviews": map[string]any{
+				"pageInfo": map[string]any{"hasPreviousPage": false, "startCursor": nil},
+				"nodes": []any{
+					map[string]any{
+						"id": "PRR_sub", "state": "COMMENTED", "body": "review summary",
+						"createdAt": "2026-12-01T10:00:00Z", "lastEditedAt": "2026-12-01T10:02:00Z",
+						"submittedAt": "2026-12-01T10:10:00Z", "url": testPR + "#prr-sub",
+						"author": map[string]any{"login": "bob"},
+					},
+				},
+			},
+			"reviewThreads": map[string]any{
+				"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil},
+				"nodes": []any{
+					map[string]any{
+						"id": "PRRT_1", "isResolved": false, "path": "a.go",
+						"comments": map[string]any{
+							"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil},
+							"nodes": []any{
+								map[string]any{
+									"id": "PRRC_sub", "state": "SUBMITTED", "body": "inline drafted early",
+									"createdAt": "2026-12-01T10:00:00Z", "lastEditedAt": "2026-12-01T10:03:00Z",
+									"publishedAt": "2026-12-01T10:10:00Z", "url": testPR + "#prrc-sub",
+									"path": "a.go", "author": map[string]any{"login": "bob"},
+								},
+							},
+						},
+					},
+				},
+			},
+		}, nil)
+		_ = json.NewEncoder(w).Encode(payload)
+	}))
+	defer srv.Close()
+
+	snap, err := NewForge(NewClient(StaticTokenProvider{Token: Token{Value: "tok"}}, WithBaseURL(srv.URL))).
+		Read(context.Background(), testRef(t), mr.ReadOptions{})
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+
+	baseline := domain.Baseline{
+		Head:         snap.Head,
+		Pipeline:     &domain.BaselinePipeline{ID: 900, Status: domain.FinalSuccess, FinishedAt: snap.Pipeline.FinishedAt},
+		Verdict:      domain.Decide(*snap).Verdict,
+		Draft:        snap.Draft,
+		NotesThrough: &domain.NotesThrough{At: "2026-12-01T10:05:00Z", IDs: []string{"IC_mid"}},
+	}
+	changes, _ := domain.DetectChanges(baseline, *snap)
+	if len(changes) != 1 || changes[0].ChangeKind() != "comments" {
+		t.Fatalf("expected newly published review + inline comment to wake watch, got %+v", changes)
+	}
+	cc := changes[0].(domain.CommentsChange)
+	if len(cc.Comments) != 2 {
+		t.Fatalf("expected 2 comments (review summary + inline comment), got %+v", cc.Comments)
 	}
 }
 

@@ -369,6 +369,11 @@ func mapNotes(comments []GQLComment, reviews []GQLReview, threads []ReviewThread
 			if c.State == "PENDING" {
 				continue
 			}
+			// Prefer publishedAt (when the review became visible) over createdAt (when the pending draft was started).
+			createdAt := c.CreatedAt
+			if c.PublishedAt != nil && *c.PublishedAt != "" {
+				createdAt = *c.PublishedAt
+			}
 			threadStatus := ts
 			add(domain.Note{
 				ID:        c.ID,
@@ -376,8 +381,8 @@ func mapNotes(comments []GQLComment, reviews []GQLReview, threads []ReviewThread
 				Path:      choosePath(t.Path, c.Path),
 				Body:      c.Body,
 				URL:       c.URL,
-				CreatedAt: c.CreatedAt,
-				EditedAt:  editedTimestamp(c.CreatedAt, c.LastEditedAt),
+				CreatedAt: createdAt,
+				EditedAt:  editedTimestamp(createdAt, c.LastEditedAt),
 				Thread:    &threadStatus,
 			})
 		}
@@ -417,7 +422,13 @@ func choosePath(primary, fallback *string) *string {
 }
 
 func editedTimestamp(createdAt string, lastEditedAt *string) *string {
-	if lastEditedAt == nil || *lastEditedAt == "" || *lastEditedAt == createdAt {
+	if lastEditedAt == nil || *lastEditedAt == "" {
+		return nil
+	}
+	createdUs, err1 := shared.ParseTimestamp(createdAt)
+	editedUs, err2 := shared.ParseTimestamp(*lastEditedAt)
+	// Ignore pre-submission edits so noteTime does not rewind before publishedAt/submittedAt.
+	if err1 != nil || err2 != nil || editedUs <= createdUs {
 		return nil
 	}
 	s := *lastEditedAt

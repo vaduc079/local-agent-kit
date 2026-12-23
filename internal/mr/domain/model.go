@@ -16,7 +16,6 @@ const (
 	gitlabHostPrefix = "https://gitlab.com/"
 	mrPathSeparator  = "/-/merge_requests/"
 	githubHostPrefix = "https://github.com/"
-	prPathSeparator  = "/pull/"
 	invalidMrRefMsg  = "Expected https://gitlab.com/<group>/<project>/-/merge_requests/<iid> or https://github.com/<owner>/<repo>/pull/<number>"
 )
 
@@ -36,52 +35,55 @@ type MrRef struct {
 //   - each segment matches ^[A-Za-z0-9_.-]+$, none "." or ".."
 func ParseMrRef(raw string) (MrRef, error) {
 	if rest, ok := strings.CutPrefix(raw, gitlabHostPrefix); ok {
-		return parseForgeRef(raw, ForgeGitLab, rest, mrPathSeparator, false)
+		parts := strings.Split(rest, mrPathSeparator)
+		if len(parts) != 2 || !isValidProjectPath(parts[0]) || !isValidIID(parts[1]) {
+			return MrRef{}, NewError(ErrInvalidArgument, invalidMrRefMsg)
+		}
+		iid, err := strconv.ParseInt(parts[1], 10, 64)
+		if err != nil {
+			return MrRef{}, NewError(ErrInvalidArgument, invalidMrRefMsg)
+		}
+		return MrRef{Forge: ForgeGitLab, URL: raw, Project: parts[0], IID: iid}, nil
 	}
 	if rest, ok := strings.CutPrefix(raw, githubHostPrefix); ok {
-		return parseForgeRef(raw, ForgeGitHub, rest, prPathSeparator, true)
+		segs := strings.Split(rest, "/")
+		if len(segs) != 4 || segs[2] != "pull" || !isValidSegment(segs[0]) || !isValidSegment(segs[1]) || !isValidIID(segs[3]) {
+			return MrRef{}, NewError(ErrInvalidArgument, invalidMrRefMsg)
+		}
+		iid, err := strconv.ParseInt(segs[3], 10, 64)
+		if err != nil {
+			return MrRef{}, NewError(ErrInvalidArgument, invalidMrRefMsg)
+		}
+		return MrRef{Forge: ForgeGitHub, URL: raw, Project: segs[0] + "/" + segs[1], IID: iid}, nil
 	}
 	return MrRef{}, NewError(ErrInvalidArgument, invalidMrRefMsg)
 }
 
-func parseForgeRef(raw string, forge ForgeKind, rest, sep string, exactTwoSegments bool) (MrRef, error) {
-	parts := strings.Split(rest, sep)
-	if len(parts) != 2 {
-		return MrRef{}, NewError(ErrInvalidArgument, invalidMrRefMsg)
-	}
-	project, iidStr := parts[0], parts[1]
-	if !isValidProjectPath(project, exactTwoSegments) || !isValidIID(iidStr) {
-		return MrRef{}, NewError(ErrInvalidArgument, invalidMrRefMsg)
-	}
-	iid, err := strconv.ParseInt(iidStr, 10, 64)
-	if err != nil {
-		return MrRef{}, NewError(ErrInvalidArgument, invalidMrRefMsg)
-	}
-	return MrRef{Forge: forge, URL: raw, Project: project, IID: iid}, nil
-}
-
-func isValidProjectPath(project string, exactTwo bool) bool {
+func isValidProjectPath(project string) bool {
 	segments := strings.Split(project, "/")
-	if exactTwo {
-		if len(segments) != 2 {
-			return false
-		}
-	} else if len(segments) < 2 {
+	if len(segments) < 2 {
 		return false
 	}
 	for _, seg := range segments {
-		if seg == "" || seg == "." || seg == ".." {
+		if !isValidSegment(seg) {
 			return false
 		}
-		for i := 0; i < len(seg); i++ {
-			c := seg[i]
-			valid := (c >= 'A' && c <= 'Z') ||
-				(c >= 'a' && c <= 'z') ||
-				(c >= '0' && c <= '9') ||
-				c == '_' || c == '.' || c == '-'
-			if !valid {
-				return false
-			}
+	}
+	return true
+}
+
+func isValidSegment(seg string) bool {
+	if seg == "" || seg == "." || seg == ".." {
+		return false
+	}
+	for i := 0; i < len(seg); i++ {
+		c := seg[i]
+		valid := (c >= 'A' && c <= 'Z') ||
+			(c >= 'a' && c <= 'z') ||
+			(c >= '0' && c <= '9') ||
+			c == '_' || c == '.' || c == '-'
+		if !valid {
+			return false
 		}
 	}
 	return true
