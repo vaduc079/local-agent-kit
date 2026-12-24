@@ -503,7 +503,7 @@ func (s *Server) callAgentClose(ctx context.Context, rawArgs json.RawMessage) Ca
 }
 
 func (s *Server) callMRInspect(ctx context.Context, rawArgs json.RawMessage) CallToolResult {
-	// mr_inspect does NOT require REX_BLOCK.
+	// merge_request_inspect does NOT require REX_BLOCK.
 	obj, err := decodeArgsObject(rawArgs)
 	if err != nil {
 		return invalidArgResult(err.Error())

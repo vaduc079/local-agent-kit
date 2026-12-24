@@ -630,7 +630,6 @@ func TestDetectChanges(t *testing.T) {
 
 		base := BaselineOf(ciFailed, nil)
 
-		// Partial approval (0 -> 1 of 2) with unchanged verdict must stay silent.
 		partialApproved := ciFailed
 		partialApproved.Reviews.ApprovalsLeft = 1
 		partialApproved.Reviews.ApprovedBy = []string{"bob"}
@@ -638,7 +637,6 @@ func TestDetectChanges(t *testing.T) {
 			t.Fatalf("partial approval without verdict flip falsely woke: %+v", ch)
 		}
 
-		// Silent changes_requested while CI is failed MUST wake with changes_requested.
 		reqAdded := partialApproved
 		reqAdded.Reviews.ChangesRequestedBy = []string{"dave", "carol"}
 		ch, next := DetectChanges(base, reqAdded)
@@ -649,14 +647,12 @@ func TestDetectChanges(t *testing.T) {
 			t.Fatalf("unexpected sorted By: %+v", ch[0])
 		}
 
-		// Reordered identical reviewers must not wake.
 		reordered := reqAdded
 		reordered.Reviews.ChangesRequestedBy = []string{"carol", "dave"}
 		if ch2, _ := DetectChanges(next, reordered); len(ch2) != 0 {
 			t.Fatalf("reordered changes_requested_by falsely woke: %+v", ch2)
 		}
 
-		// Clearing changes_requested wakes with empty By slice.
 		cleared := reqAdded
 		cleared.Reviews.ChangesRequestedBy = []string{}
 		ch3, _ := DetectChanges(next, cleared)

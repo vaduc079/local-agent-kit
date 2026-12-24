@@ -45,10 +45,11 @@ func Decide(mr MrSnapshot) MergeVerdict {
 		return MergeVerdict{Verdict: VerdictWaiting, Reason: fmt.Sprintf("merge status %s", status)}
 	}
 	if status == "changes_requested" || status == "requested_changes" {
-		if len(mr.Reviews.ChangesRequestedBy) > 0 {
+		reqBy := sortedUnique(mr.Reviews.ChangesRequestedBy)
+		if len(reqBy) > 0 {
 			return MergeVerdict{
 				Verdict: VerdictNotMergeable,
-				Reason:  fmt.Sprintf("changes requested by %s", joinCapped(mr.Reviews.ChangesRequestedBy, 3)),
+				Reason:  fmt.Sprintf("changes requested by %s", joinCapped(reqBy, 3)),
 			}
 		}
 		return MergeVerdict{Verdict: VerdictNotMergeable, Reason: "changes requested"}

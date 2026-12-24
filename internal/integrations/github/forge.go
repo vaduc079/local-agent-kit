@@ -353,14 +353,24 @@ func toCI(contexts []GQLCheckContext, requiredContexts []string, checksURL, prUR
 		return nil, "", missingChecks
 	}
 
-	// When branch protection defines required checks and at least one has reported, gate CI status
-	// on required checks so optional check failures remain visible in ci.failed without blocking merge.
-	gate := &all
-	if hasRequiredRules && req.count > 0 {
-		gate = &req
+	// When branch protection defines required checks, never let optional checks gate CI status or
+	// fire ci_finished before any required check has reported.
+	var (
+		status     string
+		finishedAt *string
+		ciKey      string
+	)
+	switch {
+	case hasRequiredRules && req.count == 0:
+		status = "skipped"
+		ciKey = "0:0"
+	case hasRequiredRules:
+		status, finishedAt = req.aggregate()
+		ciKey = fmt.Sprintf("%d:%d", req.maxCheckID, req.count)
+	default:
+		status, finishedAt = all.aggregate()
+		ciKey = fmt.Sprintf("%d:%d", all.maxCheckID, all.count)
 	}
-	status, finishedAt := gate.aggregate()
-	ciKey := fmt.Sprintf("%d:%d", gate.maxCheckID, gate.count)
 
 	return &domain.CI{
 		Status:     status,

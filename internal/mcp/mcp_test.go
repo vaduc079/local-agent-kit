@@ -290,11 +290,11 @@ func TestDetectRuntimeBeforeArgDecodeAndMRWithoutRexBlock(t *testing.T) {
 	for _, idx := range []int{4, 5} {
 		mrRes := resps[idx]["result"].(map[string]any)
 		if mrRes["isError"] != false {
-			t.Fatalf("mr_inspect[%d] failed without REX_BLOCK: %v", idx, mrRes)
+			t.Fatalf("merge_request_inspect[%d] failed without REX_BLOCK: %v", idx, mrRes)
 		}
 		sc := mrRes["structuredContent"].(map[string]any)
 		if sc["head"] != "abc123" {
-			t.Fatalf("mr_inspect[%d] head = %v, want abc123", idx, sc["head"])
+			t.Fatalf("merge_request_inspect[%d] head = %v, want abc123", idx, sc["head"])
 		}
 		assertContentMatchesStructured(t, mrRes)
 	}
@@ -395,13 +395,13 @@ func TestAllFiveToolsHappyAndErrorPaths(t *testing.T) {
 		t.Fatalf("unexpected close result: %v", r6)
 	}
 
-	// Check 7: mr_inspect bad URL
+	// Check 7: merge_request_inspect bad URL
 	r7 := resps[6]["result"].(map[string]any)
 	if r7["isError"] != true || r7["structuredContent"].(map[string]any)["code"] != "INVALID_ARGUMENT" {
 		t.Fatalf("unexpected bad URL result: %v", r7)
 	}
 
-	// Check 8: mr_inspect forge unavailable
+	// Check 8: merge_request_inspect forge unavailable
 	r8 := resps[7]["result"].(map[string]any)
 	if r8["isError"] != true || r8["structuredContent"].(map[string]any)["code"] != "FORGE_UNAVAILABLE" {
 		t.Fatalf("unexpected forge error result: %v", r8)

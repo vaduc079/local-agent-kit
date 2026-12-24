@@ -741,10 +741,35 @@ func TestCIAggregationRequiredOptionalAndMergeStatuses(t *testing.T) {
 					},
 				},
 			},
-			wantStatus:    "success",
+			wantStatus:    "skipped",
 			wantHasCI:     true,
 			wantVerdict:   domain.VerdictNotMergeable,
 			wantReasonSub: "missing required checks: build (linux), build (macos)",
+		},
+		{
+			name: "optional check failing before any required check reports does not trigger CI_FAILED",
+			overrides: map[string]any{
+				"mergeStateStatus": "BLOCKED",
+				"reviewDecision":   "APPROVED",
+				"baseRef": map[string]any{
+					"refUpdateRule": map[string]any{
+						"requiredApprovingReviewCount": 1,
+						"requiredStatusCheckContexts":  []string{"build (linux)"},
+					},
+				},
+				"statusCheckRollup": map[string]any{
+					"contexts": map[string]any{
+						"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil},
+						"nodes": []any{
+							map[string]any{"__typename": "CheckRun", "databaseId": 13, "name": "codecov/patch", "status": "COMPLETED", "conclusion": "FAILURE", "completedAt": "2026-12-01T10:00:00Z", "isRequired": false},
+						},
+					},
+				},
+			},
+			wantStatus:    "skipped",
+			wantHasCI:     true,
+			wantVerdict:   domain.VerdictNotMergeable,
+			wantReasonSub: "missing required checks: build (linux)",
 		},
 		{
 			name: "waiting deployment approval maps to manual",
