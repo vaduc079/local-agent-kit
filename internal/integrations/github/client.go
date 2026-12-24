@@ -91,10 +91,11 @@ const (
 	gqlCheckContextFields = `__typename
   ... on CheckRun {
     databaseId name status conclusion completedAt detailsUrl url
-    checkSuite { databaseId workflowRun { databaseId } }
+    isRequired(pullRequestNumber: $number)
   }
   ... on StatusContext {
     context state targetUrl createdAt updatedAt
+    isRequired(pullRequestNumber: $number)
   }`
 	gqlChecksFields         = `pageInfo { hasNextPage endCursor } nodes { ` + gqlCheckContextFields + ` }`
 	gqlCommentFields        = `id body createdAt lastEditedAt url author { login }`
@@ -104,7 +105,7 @@ const (
 	gqlThreadCommentFields  = `id state body publishedAt createdAt lastEditedAt url path author { login }`
 	gqlThreadCommentsFields = `pageInfo { hasNextPage endCursor } nodes { ` + gqlThreadCommentFields + ` }`
 	gqlThreadsFields        = `pageInfo { hasNextPage endCursor }
-  nodes { id isResolved path comments(first: 100) { ` + gqlThreadCommentsFields + ` } }`
+  nodes { id isResolved isOutdated path line originalLine comments(first: 100) { ` + gqlThreadCommentsFields + ` } }`
 
 	prQuery = `query($owner: String!, $repo: String!, $number: Int!) {
   viewer { login }
@@ -156,12 +157,7 @@ type GQLCheckContext struct {
 	CompletedAt *string `json:"completedAt"`
 	DetailsURL  *string `json:"detailsUrl"`
 	URL         *string `json:"url"`
-	CheckSuite  *struct {
-		DatabaseID  *int64 `json:"databaseId"`
-		WorkflowRun *struct {
-			DatabaseID *int64 `json:"databaseId"`
-		} `json:"workflowRun"`
-	} `json:"checkSuite"`
+	IsRequired  bool    `json:"isRequired"`
 
 	// StatusContext fields
 	Context   string  `json:"context"`
@@ -236,10 +232,13 @@ type gqlThreadCommentsPage struct {
 }
 
 type GQLReviewThread struct {
-	ID         string                 `json:"id"`
-	IsResolved bool                   `json:"isResolved"`
-	Path       *string                `json:"path"`
-	Comments   *gqlThreadCommentsPage `json:"comments"`
+	ID           string                 `json:"id"`
+	IsResolved   bool                   `json:"isResolved"`
+	IsOutdated   bool                   `json:"isOutdated"`
+	Path         *string                `json:"path"`
+	Line         *int                   `json:"line"`
+	OriginalLine *int                   `json:"originalLine"`
+	Comments     *gqlThreadCommentsPage `json:"comments"`
 }
 
 type gqlThreadsPage struct {
@@ -336,10 +335,13 @@ type gqlChecksResponse struct {
 
 // ReviewThreadRead holds a review thread with all its paginated comments.
 type ReviewThreadRead struct {
-	ID         string
-	IsResolved bool
-	Path       *string
-	Comments   []GQLThreadComment
+	ID           string
+	IsResolved   bool
+	IsOutdated   bool
+	Path         *string
+	Line         *int
+	OriginalLine *int
+	Comments     []GQLThreadComment
 }
 
 // PullRequestRead holds the fully paginated GraphQL read for one GitHub pull request.
@@ -515,10 +517,13 @@ func (c *Client) PullRequest(ctx context.Context, owner, repo string, number int
 			initial = th.Comments.Nodes
 		}
 		threads[i] = ReviewThreadRead{
-			ID:         th.ID,
-			IsResolved: th.IsResolved,
-			Path:       th.Path,
-			Comments:   initial,
+			ID:           th.ID,
+			IsResolved:   th.IsResolved,
+			IsOutdated:   th.IsOutdated,
+			Path:         th.Path,
+			Line:         th.Line,
+			OriginalLine: th.OriginalLine,
+			Comments:     initial,
 		}
 		if th.Comments == nil || !th.Comments.PageInfo.HasNextPage {
 			continue

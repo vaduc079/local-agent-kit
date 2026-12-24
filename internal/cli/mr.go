@@ -135,11 +135,11 @@ Usage:
   lak mr <command> [arguments]
 
 Commands:
-  inspect        Show a merge/pull request's state, pipeline/checks, threads and merge verdict now.
+  inspect        Show a merge/pull request's state, CI, reviews, threads and merge verdict now.
   watch          Wait until a merge/pull request changes, then print the changes. Exits 0 woke, 3 timed out.
 `
 
-const mrInspectHelp = `Show a merge/pull request's state, pipeline/checks, threads and merge verdict now.
+const mrInspectHelp = `Show a merge/pull request's state, CI, reviews, threads and merge verdict now.
 
 Usage:
   lak mr inspect <url>

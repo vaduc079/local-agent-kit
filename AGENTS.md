@@ -41,7 +41,7 @@ Zero-dependency Go 1.27 CLI and MCP server that starts CLI agents (`claude`, `co
 ## Caller-Facing Behaviour
 
 - Exit codes: `0` (success/help/version), `1` (domain/runtime/forge errors), `2` (`INVALID_ARGUMENT`), `3` (`agent wait` or `mr watch` `timed_out` with JSON on stdout), `4` (`RUNTIME_UNAVAILABLE` / `FORGE_UNAVAILABLE`).
-- CLI `agent` verbs parse flag/argument syntax first, then check `REX_BLOCK` (`DetectRuntime`) before reading stdin or validating domain values; MCP `agent_*` tools check `REX_BLOCK` before decoding arguments. `mr` CLI commands and MCP `mr_inspect` work without `REX_BLOCK`.
+- CLI `agent` verbs parse flag/argument syntax first, then check `REX_BLOCK` (`DetectRuntime`) before reading stdin or validating domain values; MCP `agent_*` tools check `REX_BLOCK` before decoding arguments. `mr` CLI commands and MCP `merge_request_inspect` work without `REX_BLOCK`.
 - Caller-facing text (tool descriptions, instructions, CLI help, hints) stays runtime-neutral ("terminal window", not "Rex"), except `RUNTIME_UNAVAILABLE` hint naming the Rex server.
 
 ## Docs

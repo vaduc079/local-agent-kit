@@ -369,12 +369,13 @@ func TestAgentWaitTimeoutStdoutExit3(t *testing.T) {
 
 func TestMRCommandsAliasAndWatchTimeoutExit3(t *testing.T) {
 	snap := &mrdomain.MrSnapshot{
+		Forge:               mrdomain.ForgeGitLab,
 		Username:            "alice",
-		State:               mrdomain.StateOpened,
+		State:               mrdomain.StateOpen,
 		Head:                "sha1",
 		DetailedMergeStatus: "mergeable",
-		ProjectHasPipelines: false,
-		Approvals:           mrdomain.Approvals{Approved: true, ApprovedBy: []string{"bob"}},
+		ProjectHasCI:        false,
+		Reviews:             mrdomain.Reviews{Approved: true, ApprovedBy: []string{"bob"}, ChangesRequestedBy: []string{}},
 	}
 
 	t.Run("merge-request alias inspect works without REX_BLOCK", func(t *testing.T) {

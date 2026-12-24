@@ -110,7 +110,7 @@ const (
   discussion { resolvable resolved }`
 	gqlNotesFields       = `pageInfo { hasPreviousPage startCursor } nodes { ` + gqlNoteFields + ` }`
 	gqlDiscussionsFields = `pageInfo { hasNextPage endCursor }
-  nodes { resolvable resolved notes(first: 1) { nodes { body url author { username } position { filePath } } } }`
+  nodes { resolvable resolved notes(first: 1) { nodes { body url author { username } position { filePath newLine oldLine } } } }`
 
 	mrQuery = `query($project: ID!, $iid: String!) {
   currentUser { username }
@@ -119,6 +119,7 @@ const (
     mergeRequest(iid: $iid) {
       state draft detailedMergeStatus conflicts diffHeadSha approved approvalsLeft
       approvedBy { nodes { username } }
+      reviewers { nodes { username mergeRequestInteraction { reviewState } } }
       headPipeline { ` + gqlPipelineFields + ` }
       pipelines(first: 100) { nodes { id sha ref } }
       notes(last: 100) { ` + gqlNotesFields + ` }
@@ -177,6 +178,8 @@ type GQLAuthor struct {
 
 type GQLPosition struct {
 	FilePath string `json:"filePath"`
+	NewLine  *int   `json:"newLine"`
+	OldLine  *int   `json:"oldLine"`
 }
 
 type GQLNote struct {
@@ -239,6 +242,14 @@ type gqlMergeRequest struct {
 			Username string `json:"username"`
 		} `json:"nodes"`
 	} `json:"approvedBy"`
+	Reviewers *struct {
+		Nodes []struct {
+			Username                string `json:"username"`
+			MergeRequestInteraction *struct {
+				ReviewState string `json:"reviewState"`
+			} `json:"mergeRequestInteraction"`
+		} `json:"nodes"`
+	} `json:"reviewers"`
 	HeadPipeline *GQLPipeline `json:"headPipeline"`
 	Pipelines    *struct {
 		Nodes []GQLCandidate `json:"nodes"`
@@ -299,6 +310,7 @@ type MergeRequestRead struct {
 	Approved            bool
 	ApprovalsLeft       *int
 	ApprovedBy          []string
+	ChangesRequestedBy  []string
 	HeadPipeline        *GQLPipeline
 	Pipelines           []GQLCandidate
 	Notes               []GQLNote       // oldest first
@@ -324,7 +336,8 @@ func (c *Client) MergeRequest(ctx context.Context, project string, iid int64, no
 		return nil, notFoundErr(project, iid)
 	}
 	m := data.Project.MergeRequest
-	if !domain.IsValidMrState(domain.MrState(m.State)) ||
+	state, ok := mapGitLabState(m.State)
+	if !ok ||
 		m.DetailedMergeStatus == nil ||
 		m.ApprovedBy == nil ||
 		m.Notes == nil ||
@@ -426,6 +439,15 @@ func (c *Client) MergeRequest(ctx context.Context, project string, iid int64, no
 		approvedBy = append(approvedBy, u.Username)
 	}
 
+	changesRequestedBy := make([]string, 0)
+	if m.Reviewers != nil {
+		for _, r := range m.Reviewers.Nodes {
+			if r.Username != "" && r.MergeRequestInteraction != nil && r.MergeRequestInteraction.ReviewState == "REQUESTED_CHANGES" {
+				changesRequestedBy = append(changesRequestedBy, r.Username)
+			}
+		}
+	}
+
 	var candidates []GQLCandidate
 	if m.Pipelines != nil {
 		candidates = m.Pipelines.Nodes
@@ -436,7 +458,7 @@ func (c *Client) MergeRequest(ctx context.Context, project string, iid int64, no
 	return &MergeRequestRead{
 		Username:            data.CurrentUser.Username,
 		ProjectHasPipelines: len(data.Project.Pipelines.Nodes) > 0,
-		State:               domain.MrState(m.State),
+		State:               state,
 		Draft:               m.Draft,
 		DetailedMergeStatus: *m.DetailedMergeStatus,
 		Conflicts:           m.Conflicts,
@@ -444,6 +466,7 @@ func (c *Client) MergeRequest(ctx context.Context, project string, iid int64, no
 		Approved:            m.Approved,
 		ApprovalsLeft:       m.ApprovalsLeft,
 		ApprovedBy:          approvedBy,
+		ChangesRequestedBy:  changesRequestedBy,
 		HeadPipeline:        m.HeadPipeline,
 		Pipelines:           candidates,
 		Notes:               flatNotes,
@@ -811,6 +834,21 @@ func (c *Client) refreshToken(ctx context.Context, failedToken string) (Token, b
 		return r.Refresh(ctx, failedToken)
 	}
 	return Token{}, false
+}
+
+func mapGitLabState(raw string) (domain.MrState, bool) {
+	switch raw {
+	case "opened":
+		return domain.StateOpen, true
+	case "closed":
+		return domain.StateClosed, true
+	case "merged":
+		return domain.StateMerged, true
+	case "locked":
+		return domain.StateLocked, true
+	default:
+		return "", false
+	}
 }
 
 func validateTimestampFields(createdAt string, lastEditedAt, resolvedAt *string) error {

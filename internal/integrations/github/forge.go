@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -33,19 +34,22 @@ func (f *Forge) Read(ctx context.Context, ref domain.MrRef, opts mr.ReadOptions)
 	}
 
 	conflicts := read.Mergeable == "CONFLICTING" || read.MergeStateStatus == "DIRTY"
-	pipeline := toPipeline(read.CheckContexts, read.ChecksURL, ref.URL)
-	projectHasPipelines := read.HasWorkflows || len(read.RequiredStatusCheckContexts) > 0 || len(read.CheckContexts) > 0
+	ci, ciKey, missingChecks := toCI(read.CheckContexts, read.RequiredStatusCheckContexts, read.ChecksURL, ref.URL)
+	projectHasCI := read.HasWorkflows || len(read.RequiredStatusCheckContexts) > 0 || len(read.CheckContexts) > 0
 
 	return &domain.MrSnapshot{
+		Forge:               domain.ForgeGitHub,
 		Username:            read.Username,
 		State:               mapState(read.State),
 		Draft:               read.Draft,
 		Head:                read.HeadRefOid,
-		DetailedMergeStatus: mapMergeStatus(conflicts, read.Mergeable, read.MergeStateStatus, read.ReviewDecision),
+		DetailedMergeStatus: mapMergeStatus(conflicts, read.Mergeable, read.MergeStateStatus, read.ReviewDecision, missingChecks),
+		MissingChecks:       missingChecks,
 		Conflicts:           conflicts,
-		Pipeline:            pipeline,
-		ProjectHasPipelines: projectHasPipelines,
-		Approvals:           mapApprovals(read.LatestOpinionatedReviews, read.ReviewDecision, read.RequiredApprovingReviewCount),
+		CI:                  ci,
+		CIKey:               ciKey,
+		ProjectHasCI:        projectHasCI,
+		Reviews:             mapReviews(read.LatestOpinionatedReviews, read.ReviewDecision, read.RequiredApprovingReviewCount),
 		UnresolvedThreads:   mapUnresolvedThreads(read.ReviewThreads),
 		Notes:               mapNotes(read.Comments, read.Reviews, read.ReviewThreads),
 	}, nil
@@ -62,7 +66,7 @@ func splitOwnerRepo(project string) (owner, repo string, ok bool) {
 func mapState(state string) domain.MrState {
 	switch state {
 	case "OPEN":
-		return domain.StateOpened
+		return domain.StateOpen
 	case "CLOSED":
 		return domain.StateClosed
 	case "MERGED":
@@ -72,7 +76,7 @@ func mapState(state string) domain.MrState {
 	}
 }
 
-func mapMergeStatus(conflicts bool, mergeable, mergeStateStatus, reviewDecision string) string {
+func mapMergeStatus(conflicts bool, mergeable, mergeStateStatus, reviewDecision string, missingChecks []string) string {
 	if conflicts {
 		return "conflict"
 	}
@@ -86,13 +90,15 @@ func mapMergeStatus(conflicts bool, mergeable, mergeStateStatus, reviewDecision 
 		return "behind"
 	case "BLOCKED":
 		switch reviewDecision {
-		case "REVIEW_REQUIRED":
-			return "not_approved"
 		case "CHANGES_REQUESTED":
 			return "changes_requested"
-		default:
-			return "blocked"
+		case "REVIEW_REQUIRED":
+			return "not_approved"
 		}
+		if len(missingChecks) > 0 {
+			return "missing_checks"
+		}
+		return "blocked"
 	case "":
 		return "checking"
 	default:
@@ -100,19 +106,29 @@ func mapMergeStatus(conflicts bool, mergeable, mergeStateStatus, reviewDecision 
 	}
 }
 
-func mapApprovals(reviews []GQLOpinionatedReview, reviewDecision string, requiredCount *int) domain.Approvals {
+func mapReviews(reviews []GQLOpinionatedReview, reviewDecision string, requiredCount *int) domain.Reviews {
 	approvedBy := make([]string, 0)
-	seen := make(map[string]struct{})
+	changesRequestedBy := make([]string, 0)
+	seenApproved := make(map[string]struct{})
+	seenChanges := make(map[string]struct{})
 	for _, r := range reviews {
-		if r.State != "APPROVED" || r.Author == nil || r.Author.Login == "" {
+		if r.Author == nil || r.Author.Login == "" {
 			continue
 		}
-		if _, dup := seen[r.Author.Login]; dup {
-			continue
+		switch r.State {
+		case "APPROVED":
+			if _, dup := seenApproved[r.Author.Login]; !dup {
+				seenApproved[r.Author.Login] = struct{}{}
+				approvedBy = append(approvedBy, r.Author.Login)
+			}
+		case "CHANGES_REQUESTED":
+			if _, dup := seenChanges[r.Author.Login]; !dup {
+				seenChanges[r.Author.Login] = struct{}{}
+				changesRequestedBy = append(changesRequestedBy, r.Author.Login)
+			}
 		}
-		seen[r.Author.Login] = struct{}{}
-		approvedBy = append(approvedBy, r.Author.Login)
 	}
+	slices.Sort(changesRequestedBy)
 
 	required := 0
 	if requiredCount != nil && *requiredCount > 0 {
@@ -139,16 +155,70 @@ func mapApprovals(reviews []GQLOpinionatedReview, reviewDecision string, require
 		}
 	}
 
-	return domain.Approvals{
-		Approved:      approved,
-		ApprovalsLeft: approvalsLeft,
-		ApprovedBy:    approvedBy,
+	return domain.Reviews{
+		Approved:           approved,
+		ApprovalsLeft:      approvalsLeft,
+		ApprovedBy:         approvedBy,
+		ChangesRequestedBy: changesRequestedBy,
 	}
 }
 
-func toPipeline(contexts []GQLCheckContext, checksURL, prURL string) *domain.Pipeline {
-	if len(contexts) == 0 {
-		return nil
+type checkBucket struct {
+	count             int
+	hasRunning        bool
+	hasFailed         bool
+	hasCanceled       bool
+	hasManual         bool
+	maxCheckID        int64
+	maxFinishedAt     *string
+	maxFinishedMicros int64
+}
+
+func (b *checkBucket) updateFinished(ts *string) {
+	if ts == nil || *ts == "" {
+		return
+	}
+	us, err := shared.ParseTimestamp(*ts)
+	if err != nil {
+		return
+	}
+	if us > b.maxFinishedMicros {
+		b.maxFinishedMicros = us
+		s := *ts
+		b.maxFinishedAt = &s
+	}
+}
+
+func (b *checkBucket) aggregate() (string, *string) {
+	switch {
+	case b.hasRunning:
+		return "running", nil
+	case b.hasFailed:
+		return "failed", b.maxFinishedAt
+	case b.hasCanceled:
+		return "canceled", b.maxFinishedAt
+	case b.hasManual:
+		return "manual", b.maxFinishedAt
+	default:
+		return "success", b.maxFinishedAt
+	}
+}
+
+func toCI(contexts []GQLCheckContext, requiredContexts []string, checksURL, prURL string) (*domain.CI, string, []string) {
+	requiredSet := make(map[string]struct{}, len(requiredContexts))
+	for _, name := range requiredContexts {
+		if name != "" {
+			requiredSet[name] = struct{}{}
+		}
+	}
+	hasRequiredRules := len(requiredSet) > 0
+	if !hasRequiredRules {
+		for _, c := range contexts {
+			if (c.TypeName == "CheckRun" || c.TypeName == "StatusContext") && c.IsRequired {
+				hasRequiredRules = true
+				break
+			}
+		}
 	}
 
 	url := checksURL
@@ -156,140 +226,154 @@ func toPipeline(contexts []GQLCheckContext, checksURL, prURL string) *domain.Pip
 		url = prURL + "/checks"
 	}
 
+	all := checkBucket{maxFinishedMicros: -1}
+	req := checkBucket{maxFinishedMicros: -1}
 	var (
-		seenChecks        int
-		hasRunning        bool
-		hasFailed         bool
-		hasCanceled       bool
-		hasManual         bool
-		failedJobs        = make([]domain.Job, 0)
-		maxWorkflowRunID  int64
-		maxCheckSuiteID   int64
-		maxCheckRunID     int64
-		maxFinishedAt     *string
-		maxFinishedMicros int64 = -1
+		passedCount  int
+		failedCount  int
+		pendingCount int
+		failed       = make([]domain.FailedCheck, 0)
+		seenNames    = make(map[string]struct{}, len(contexts))
 	)
 
-	updateFinished := func(ts *string) {
-		if ts == nil || *ts == "" {
-			return
+	recordOutcome := func(name string, id int64, isReq bool, outcome string, ts *string, failURL string) {
+		seenNames[name] = struct{}{}
+		all.count++
+		if id > all.maxCheckID {
+			all.maxCheckID = id
 		}
-		us, err := shared.ParseTimestamp(*ts)
-		if err != nil {
-			return
+		all.updateFinished(ts)
+		if isReq {
+			req.count++
+			if id > req.maxCheckID {
+				req.maxCheckID = id
+			}
+			req.updateFinished(ts)
 		}
-		if us > maxFinishedMicros {
-			maxFinishedMicros = us
-			s := *ts
-			maxFinishedAt = &s
+
+		switch outcome {
+		case "running":
+			pendingCount++
+			all.hasRunning = true
+			if isReq {
+				req.hasRunning = true
+			}
+		case "manual":
+			pendingCount++
+			all.hasManual = true
+			if isReq {
+				req.hasManual = true
+			}
+		case "failed":
+			failedCount++
+			all.hasFailed = true
+			if isReq {
+				req.hasFailed = true
+			}
+			var reqPtr *bool
+			if hasRequiredRules {
+				v := isReq
+				reqPtr = &v
+			}
+			failed = append(failed, domain.FailedCheck{Name: name, URL: failURL, Required: reqPtr})
+		case "canceled":
+			failedCount++
+			all.hasCanceled = true
+			if isReq {
+				req.hasCanceled = true
+			}
+		default:
+			passedCount++
 		}
 	}
 
 	for _, c := range contexts {
 		switch c.TypeName {
 		case "StatusContext":
-			seenChecks++
-			if c.UpdatedAt != nil && *c.UpdatedAt != "" {
-				updateFinished(c.UpdatedAt)
-			} else {
-				updateFinished(c.CreatedAt)
+			_, listed := requiredSet[c.Context]
+			isReq := c.IsRequired || listed
+			ts := c.UpdatedAt
+			if ts == nil || *ts == "" {
+				ts = c.CreatedAt
 			}
+			outcome := "passed"
 			switch c.State {
 			case "PENDING", "EXPECTED":
-				hasRunning = true
+				outcome = "running"
 			case "FAILURE", "ERROR":
-				hasFailed = true
-				failedJobs = append(failedJobs, domain.Job{
-					Name: c.Context,
-					URL:  firstNonEmpty(c.TargetURL, nil, url),
-				})
+				outcome = "failed"
 			}
+			recordOutcome(c.Context, 0, isReq, outcome, ts, firstNonEmpty(c.TargetURL, nil, url))
 
 		case "CheckRun":
-			seenChecks++
-			if c.CheckSuite != nil {
-				if c.CheckSuite.WorkflowRun != nil && c.CheckSuite.WorkflowRun.DatabaseID != nil {
-					maxWorkflowRunID = max(maxWorkflowRunID, *c.CheckSuite.WorkflowRun.DatabaseID)
-				}
-				if c.CheckSuite.DatabaseID != nil {
-					maxCheckSuiteID = max(maxCheckSuiteID, *c.CheckSuite.DatabaseID)
-				}
-			}
+			_, listed := requiredSet[c.Name]
+			isReq := c.IsRequired || listed
+			var id int64
 			if c.DatabaseID != nil {
-				maxCheckRunID = max(maxCheckRunID, *c.DatabaseID)
+				id = *c.DatabaseID
 			}
-
-			updateFinished(c.CompletedAt)
-
+			outcome := "passed"
 			if c.Status != "COMPLETED" {
 				if c.Status == "WAITING" {
-					hasManual = true
+					outcome = "manual"
 				} else {
-					hasRunning = true
+					outcome = "running"
 				}
-				continue
+			} else if c.Conclusion != nil {
+				switch *c.Conclusion {
+				case "FAILURE", "TIMED_OUT", "STARTUP_FAILURE":
+					outcome = "failed"
+				case "CANCELLED":
+					outcome = "canceled"
+				case "ACTION_REQUIRED":
+					outcome = "manual"
+				}
 			}
-
-			conclusion := ""
-			if c.Conclusion != nil {
-				conclusion = *c.Conclusion
-			}
-			switch conclusion {
-			case "FAILURE", "TIMED_OUT", "STARTUP_FAILURE":
-				hasFailed = true
-				failedJobs = append(failedJobs, domain.Job{
-					Name: c.Name,
-					URL:  firstNonEmpty(c.DetailsURL, c.URL, url),
-				})
-			case "CANCELLED":
-				hasCanceled = true
-			case "ACTION_REQUIRED":
-				hasManual = true
-			}
+			recordOutcome(c.Name, id, isReq, outcome, c.CompletedAt, firstNonEmpty(c.DetailsURL, c.URL, url))
 		}
 	}
 
-	if seenChecks == 0 {
-		return nil
+	missingChecks := make([]string, 0)
+	seenMissing := make(map[string]struct{})
+	for _, name := range requiredContexts {
+		if name == "" {
+			continue
+		}
+		if _, ok := seenNames[name]; ok {
+			continue
+		}
+		if _, dup := seenMissing[name]; dup {
+			continue
+		}
+		seenMissing[name] = struct{}{}
+		missingChecks = append(missingChecks, name)
 	}
 
-	var (
-		status     string
-		finishedAt *string
-	)
-	switch {
-	case hasRunning:
-		status = "running"
-	case hasFailed:
-		status = "failed"
-		finishedAt = maxFinishedAt
-	case hasCanceled:
-		status = "canceled"
-		finishedAt = maxFinishedAt
-	case hasManual:
-		status = "manual"
-		finishedAt = maxFinishedAt
-	default:
-		status = "success"
-		finishedAt = maxFinishedAt
+	if all.count == 0 {
+		return nil, "", missingChecks
 	}
 
-	id := maxWorkflowRunID
-	if id == 0 {
-		id = maxCheckSuiteID
+	// When branch protection defines required checks and at least one has reported, gate CI status
+	// on required checks so optional check failures remain visible in ci.failed without blocking merge.
+	gate := &all
+	if hasRequiredRules && req.count > 0 {
+		gate = &req
 	}
-	if id == 0 {
-		id = maxCheckRunID
-	}
+	status, finishedAt := gate.aggregate()
+	ciKey := fmt.Sprintf("%d:%d", gate.maxCheckID, gate.count)
 
-	return &domain.Pipeline{
-		ID:         id,
+	return &domain.CI{
 		Status:     status,
 		URL:        url,
 		FinishedAt: finishedAt,
-		FailedJobs: failedJobs,
-		Downstream: []domain.Downstream{},
-	}
+		Failed:     failed,
+		Checks: &domain.ChecksDetail{
+			Total:   all.count,
+			Passed:  passedCount,
+			Failed:  failedCount,
+			Pending: pendingCount,
+		},
+	}, ciKey, missingChecks
 }
 
 func mapUnresolvedThreads(threads []ReviewThreadRead) []domain.UnresolvedThread {
@@ -302,11 +386,14 @@ func mapUnresolvedThreads(threads []ReviewThreadRead) []domain.UnresolvedThread 
 			if c.State == "PENDING" {
 				continue
 			}
+			outdated := t.IsOutdated
 			out = append(out, domain.UnresolvedThread{
-				Author: authorLogin(c.Author),
-				Path:   choosePath(t.Path, c.Path),
-				Body:   c.Body,
-				URL:    c.URL,
+				Author:   authorLogin(c.Author),
+				Path:     choosePath(t.Path, c.Path),
+				Line:     chooseLine(t.Line, t.OriginalLine),
+				Outdated: &outdated,
+				Body:     c.Body,
+				URL:      c.URL,
 			})
 			break
 		}
@@ -417,6 +504,18 @@ func choosePath(primary, fallback *string) *string {
 	if fallback != nil && *fallback != "" {
 		p := *fallback
 		return &p
+	}
+	return nil
+}
+
+func chooseLine(primary, fallback *int) *int {
+	if primary != nil {
+		v := *primary
+		return &v
+	}
+	if fallback != nil {
+		v := *fallback
+		return &v
 	}
 	return nil
 }

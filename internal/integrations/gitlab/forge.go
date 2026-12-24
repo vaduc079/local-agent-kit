@@ -48,7 +48,7 @@ func (f *Forge) Read(ctx context.Context, ref domain.MrRef, opts mr.ReadOptions)
 	}
 
 	// `headPipeline` is sometimes null although a pipeline ran on the head; the MR's pipeline list has it.
-	if selected == nil && read.State == domain.StateOpened {
+	if selected == nil && read.State == domain.StateOpen {
 		candidate, err := f.findMatchingCandidate(ctx, ref.Project, head, mergeRefs, read.Pipelines)
 		if err != nil {
 			return nil, toMrError(err)
@@ -62,13 +62,17 @@ func (f *Forge) Read(ctx context.Context, ref domain.MrRef, opts mr.ReadOptions)
 		}
 	}
 
-	var pipeline *domain.Pipeline
+	var (
+		ci    *domain.CI
+		ciKey string
+	)
 	if selected != nil {
-		p, err := toPipeline(selected)
+		c, key, err := toCI(selected)
 		if err != nil {
 			return nil, toMrError(err)
 		}
-		pipeline = &p
+		ci = &c
+		ciKey = key
 	}
 
 	approvalsLeft := 0
@@ -78,6 +82,10 @@ func (f *Forge) Read(ctx context.Context, ref domain.MrRef, opts mr.ReadOptions)
 	approvedBy := read.ApprovedBy
 	if approvedBy == nil {
 		approvedBy = []string{}
+	}
+	changesRequestedBy := read.ChangesRequestedBy
+	if changesRequestedBy == nil {
+		changesRequestedBy = []string{}
 	}
 
 	unresolvedThreads := make([]domain.UnresolvedThread, 0)
@@ -91,13 +99,22 @@ func (f *Forge) Read(ctx context.Context, ref domain.MrRef, opts mr.ReadOptions)
 			author = n.Author.Username
 		}
 		var path *string
+		var line *int
 		if n.Position != nil {
 			p := n.Position.FilePath
 			path = &p
+			if n.Position.NewLine != nil {
+				v := *n.Position.NewLine
+				line = &v
+			} else if n.Position.OldLine != nil {
+				v := *n.Position.OldLine
+				line = &v
+			}
 		}
 		unresolvedThreads = append(unresolvedThreads, domain.UnresolvedThread{
 			Author: author,
 			Path:   path,
+			Line:   line,
 			Body:   n.Body,
 			URL:    n.URL,
 		})
@@ -150,18 +167,21 @@ func (f *Forge) Read(ctx context.Context, ref domain.MrRef, opts mr.ReadOptions)
 	}
 
 	snapshot := &domain.MrSnapshot{
+		Forge:               domain.ForgeGitLab,
 		Username:            read.Username,
 		State:               read.State,
 		Draft:               read.Draft,
 		Head:                head,
 		DetailedMergeStatus: strings.ToLower(read.DetailedMergeStatus),
 		Conflicts:           read.Conflicts,
-		Pipeline:            pipeline,
-		ProjectHasPipelines: read.ProjectHasPipelines,
-		Approvals: domain.Approvals{
-			Approved:      read.Approved,
-			ApprovalsLeft: approvalsLeft,
-			ApprovedBy:    approvedBy,
+		CI:                  ci,
+		CIKey:               ciKey,
+		ProjectHasCI:        read.ProjectHasPipelines,
+		Reviews: domain.Reviews{
+			Approved:           read.Approved,
+			ApprovalsLeft:      approvalsLeft,
+			ApprovedBy:         approvedBy,
+			ChangesRequestedBy: changesRequestedBy,
 		},
 		UnresolvedThreads: unresolvedThreads,
 		Notes:             notes,
@@ -261,14 +281,15 @@ func gidNumber(gid string) string {
 	return gid[idx+1:]
 }
 
-func toPipeline(p *GQLPipeline) (domain.Pipeline, error) {
-	id, err := strconv.ParseInt(gidNumber(p.ID), 10, 64)
+func toCI(p *GQLPipeline) (domain.CI, string, error) {
+	idStr := gidNumber(p.ID)
+	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil {
-		return domain.Pipeline{}, undecodableErr("pipeline", fmt.Sprintf("invalid pipeline id %q: %v", p.ID, err))
+		return domain.CI{}, "", undecodableErr("pipeline", fmt.Sprintf("invalid pipeline id %q: %v", p.ID, err))
 	}
 	pipelineURL := gitlabWebBase + p.Path
 
-	failedJobs := make([]domain.Job, 0)
+	failed := make([]domain.FailedCheck, 0)
 	downstream := make([]domain.Downstream, 0)
 	for _, j := range p.Jobs.Nodes {
 		if j.Status != nil && *j.Status == "FAILED" && !j.AllowFailure {
@@ -276,7 +297,7 @@ func toPipeline(p *GQLPipeline) (domain.Pipeline, error) {
 			if j.WebPath != nil {
 				jobURL = gitlabWebBase + *j.WebPath
 			}
-			failedJobs = append(failedJobs, domain.Job{Name: j.Name, URL: jobURL})
+			failed = append(failed, domain.FailedCheck{Name: j.Name, URL: jobURL})
 		}
 		if j.Kind == "BRIDGE" {
 			// A manual bridge has started no pipeline yet, so its own status stands in.
@@ -299,14 +320,16 @@ func toPipeline(p *GQLPipeline) (domain.Pipeline, error) {
 		finishedAt = &s
 	}
 
-	return domain.Pipeline{
-		ID:         id,
+	return domain.CI{
 		Status:     strings.ToLower(p.Status),
 		URL:        pipelineURL,
 		FinishedAt: finishedAt,
-		FailedJobs: failedJobs,
-		Downstream: downstream,
-	}, nil
+		Failed:     failed,
+		Pipeline: &domain.PipelineDetail{
+			ID:         id,
+			Downstream: downstream,
+		},
+	}, idStr, nil
 }
 
 func isGitLabNotFound(err error) bool {

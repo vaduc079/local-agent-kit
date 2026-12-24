@@ -5,19 +5,18 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
-	"strconv"
 	"strings"
 
 	"github.com/vaduc079/local-agent-kit/internal/shared"
 )
 
 const (
-	cursorPrefix     = "v1."
+	cursorPrefix     = "v2."
 	invalidCursorMsg = "Expected a cursor from lak mr"
 )
 
-type BaselinePipeline struct {
-	ID         int64       `json:"id"`
+type BaselineCI struct {
+	Key        string      `json:"key"`
 	Status     FinalStatus `json:"status"`
 	FinishedAt *string     `json:"finished_at"` // lenient Timestamp | null
 }
@@ -28,16 +27,18 @@ type NotesThrough struct {
 }
 
 type Baseline struct {
-	Head         string            `json:"head"`
-	Pipeline     *BaselinePipeline `json:"pipeline"`
-	Verdict      Verdict           `json:"verdict"`
-	Draft        bool              `json:"draft"`
-	NotesThrough *NotesThrough     `json:"notes_through"`
+	Head               string        `json:"head"`
+	CI                 *BaselineCI   `json:"ci"`
+	Verdict            Verdict       `json:"verdict"`
+	Draft              bool          `json:"draft"`
+	ChangesRequestedBy []string      `json:"changes_requested_by"` // never nil
+	NotesThrough       *NotesThrough `json:"notes_through"`
 }
 
-// EncodeCursor returns "v1." + base64.RawURLEncoding(JSON(b)).
+// EncodeCursor returns "v2." + base64.RawURLEncoding(JSON(b)).
 func EncodeCursor(b Baseline) (string, error) {
 	wire := b
+	wire.ChangesRequestedBy = sortedUnique(wire.ChangesRequestedBy)
 	if wire.NotesThrough != nil && wire.NotesThrough.IDs == nil {
 		nt := *wire.NotesThrough
 		nt.IDs = []string{}
@@ -50,8 +51,8 @@ func EncodeCursor(b Baseline) (string, error) {
 	return cursorPrefix + base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
-// DecodeCursor validates ^v1\.[A-Za-z0-9_-]+$, decodes base64url + JSON, and strictly verifies
-// all 5 required keys and their exact types (rejecting legacy shapes, non-final pipeline status,
+// DecodeCursor validates ^v2\.[A-Za-z0-9_-]+$, decodes base64url + JSON, and strictly verifies
+// all 6 required keys and their exact types (rejecting v1 cursors, non-final CI status,
 // invalid timestamps, and wrong types).
 func DecodeCursor(cursor string) (Baseline, error) {
 	payload, ok := strings.CutPrefix(cursor, cursorPrefix)
@@ -71,7 +72,7 @@ func DecodeCursor(cursor string) (Baseline, error) {
 	if err != nil {
 		return Baseline{}, NewError(ErrInvalidArgument, invalidCursorMsg)
 	}
-	pipeline, err := decodeBaselinePipeline(obj)
+	ci, err := decodeBaselineCI(obj)
 	if err != nil {
 		return Baseline{}, NewError(ErrInvalidArgument, invalidCursorMsg)
 	}
@@ -83,17 +84,22 @@ func DecodeCursor(cursor string) (Baseline, error) {
 	if err != nil {
 		return Baseline{}, NewError(ErrInvalidArgument, invalidCursorMsg)
 	}
+	changesReq, err := decodeRequiredStringSlice(obj, "changes_requested_by")
+	if err != nil {
+		return Baseline{}, NewError(ErrInvalidArgument, invalidCursorMsg)
+	}
 	notesThrough, err := decodeNotesThrough(obj)
 	if err != nil {
 		return Baseline{}, NewError(ErrInvalidArgument, invalidCursorMsg)
 	}
 
 	return Baseline{
-		Head:         head,
-		Pipeline:     pipeline,
-		Verdict:      Verdict(verdictStr),
-		Draft:        draft,
-		NotesThrough: notesThrough,
+		Head:               head,
+		CI:                 ci,
+		Verdict:            Verdict(verdictStr),
+		Draft:              draft,
+		ChangesRequestedBy: sortedUnique(changesReq),
+		NotesThrough:       notesThrough,
 	}, nil
 }
 
@@ -125,7 +131,6 @@ func decodeJSONObject(raw []byte) (map[string]json.RawMessage, error) {
 	if err := dec.Decode(&obj); err != nil {
 		return nil, err
 	}
-	// Reject trailing garbage after the JSON object.
 	var extra any
 	if err := dec.Decode(&extra); err != io.EOF {
 		return nil, io.ErrUnexpectedEOF
@@ -171,26 +176,36 @@ func decodeRequiredBool(obj map[string]json.RawMessage, key string) (bool, error
 	return false, io.ErrUnexpectedEOF
 }
 
-func decodeRequiredInt64(obj map[string]json.RawMessage, key string) (int64, error) {
+func decodeRequiredStringSlice(obj map[string]json.RawMessage, key string) ([]string, error) {
 	raw, ok := obj[key]
 	if !ok {
-		return 0, io.ErrUnexpectedEOF
+		return nil, io.ErrUnexpectedEOF
 	}
 	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 {
-		return 0, io.ErrUnexpectedEOF
+	if len(trimmed) == 0 || trimmed[0] != '[' {
+		return nil, io.ErrUnexpectedEOF
 	}
-	// Must be a JSON integer literal (no quotes, no fractional part, no exponent).
-	s := string(trimmed)
-	n, err := strconv.ParseInt(s, 10, 64)
-	if err != nil {
-		return 0, err
+	var elemRaws []json.RawMessage
+	if err := json.Unmarshal(trimmed, &elemRaws); err != nil {
+		return nil, err
 	}
-	return n, nil
+	out := make([]string, 0, len(elemRaws))
+	for _, elem := range elemRaws {
+		t := bytes.TrimSpace(elem)
+		if len(t) == 0 || t[0] != '"' {
+			return nil, io.ErrUnexpectedEOF
+		}
+		var s string
+		if err := json.Unmarshal(t, &s); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, nil
 }
 
-func decodeBaselinePipeline(obj map[string]json.RawMessage) (*BaselinePipeline, error) {
-	raw, ok := obj["pipeline"]
+func decodeBaselineCI(obj map[string]json.RawMessage) (*BaselineCI, error) {
+	raw, ok := obj["ci"]
 	if !ok {
 		return nil, io.ErrUnexpectedEOF
 	}
@@ -201,7 +216,7 @@ func decodeBaselinePipeline(obj map[string]json.RawMessage) (*BaselinePipeline, 
 	if err != nil {
 		return nil, err
 	}
-	id, err := decodeRequiredInt64(sub, "id")
+	key, err := decodeRequiredString(sub, "key")
 	if err != nil {
 		return nil, err
 	}
@@ -224,8 +239,8 @@ func decodeBaselinePipeline(obj map[string]json.RawMessage) (*BaselinePipeline, 
 		}
 		finishedAt = &s
 	}
-	return &BaselinePipeline{
-		ID:         id,
+	return &BaselineCI{
+		Key:        key,
 		Status:     FinalStatus(statusStr),
 		FinishedAt: finishedAt,
 	}, nil
@@ -250,29 +265,9 @@ func decodeNotesThrough(obj map[string]json.RawMessage) (*NotesThrough, error) {
 	if _, err := shared.ParseTimestamp(at); err != nil {
 		return nil, err
 	}
-	idsRaw, ok := sub["ids"]
-	if !ok {
-		return nil, io.ErrUnexpectedEOF
-	}
-	trimmedIDs := bytes.TrimSpace(idsRaw)
-	if len(trimmedIDs) == 0 || trimmedIDs[0] != '[' {
-		return nil, io.ErrUnexpectedEOF
-	}
-	var elemRaws []json.RawMessage
-	if err := json.Unmarshal(trimmedIDs, &elemRaws); err != nil {
+	ids, err := decodeRequiredStringSlice(sub, "ids")
+	if err != nil {
 		return nil, err
-	}
-	ids := make([]string, 0, len(elemRaws))
-	for _, elem := range elemRaws {
-		t := bytes.TrimSpace(elem)
-		if len(t) == 0 || t[0] != '"' {
-			return nil, io.ErrUnexpectedEOF
-		}
-		var id string
-		if err := json.Unmarshal(t, &id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
 	}
 	return &NotesThrough{At: at, IDs: ids}, nil
 }

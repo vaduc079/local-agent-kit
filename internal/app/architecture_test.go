@@ -197,10 +197,10 @@ func TestAppWiringEndToEnd(t *testing.T) {
 	fg := &stubForge{
 		snap: &mrdomain.MrSnapshot{
 			Username:            "alice",
-			State:               mrdomain.StateOpened,
+			State:               mrdomain.StateOpen,
 			Head:                "deadbeef",
 			DetailedMergeStatus: "mergeable",
-			Approvals:           mrdomain.Approvals{Approved: true, ApprovedBy: []string{"bob"}},
+			Reviews:             mrdomain.Reviews{Approved: true, ApprovedBy: []string{"bob"}, ChangesRequestedBy: []string{}},
 		},
 	}
 
@@ -235,13 +235,13 @@ func TestAppWiringEndToEnd(t *testing.T) {
 		}
 	})
 
-	t.Run("MCP mr_inspect through app.Run for GitLab and GitHub", func(t *testing.T) {
+	t.Run("MCP merge_request_inspect through app.Run for GitLab and GitHub", func(t *testing.T) {
 		for _, url := range []string{
 			"https://gitlab.com/g/p/-/merge_requests/1",
 			"https://github.com/o/r/pull/1",
 		} {
 			var stdout, stderr bytes.Buffer
-			req := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"mr_inspect","arguments":{"url":"` + url + `"}}}` + "\n"
+			req := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"merge_request_inspect","arguments":{"url":"` + url + `"}}}` + "\n"
 			code := Run(context.Background(), []string{"mcp"}, Dependencies{
 				Clock:   clk,
 				Env:     func(string) string { return "" },

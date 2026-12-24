@@ -191,15 +191,15 @@ func TestToolsListSchemasAndByteBudget(t *testing.T) {
 		t.Fatalf("unmarshal: %v", err)
 	}
 
-	wantOrder := []string{"agent_new", "agent_send", "agent_inspect", "agent_close", "mr_inspect"}
+	wantOrder := []string{"agent_new", "agent_send", "agent_inspect", "agent_close", "merge_request_inspect"}
 	wantRequired := map[string][]string{
 		"agent_new":     {"id", "runtime", "since", "hints"},
 		"agent_send":    {"id", "since", "hints"},
 		"agent_inspect": {"id", "runtime", "state", "state_at", "hints"},
 		"agent_close":   {"id", "hints"},
-		"mr_inspect": {
-			"url", "state", "draft", "head", "merge", "pipeline",
-			"approvals", "unresolved_threads", "since", "hints",
+		"merge_request_inspect": {
+			"forge", "url", "state", "draft", "head", "merge", "ci",
+			"reviews", "unresolved_threads", "since", "hints",
 		},
 	}
 	if len(resp.Result.Tools) != len(wantOrder) {
@@ -253,11 +253,11 @@ func TestDetectRuntimeBeforeArgDecodeAndMRWithoutRexBlock(t *testing.T) {
 	fg := &fakeForge{
 		snap: &mrdomain.MrSnapshot{
 			Username:            "alice",
-			State:               mrdomain.StateOpened,
+			State:               mrdomain.StateOpen,
 			Head:                "abc123",
 			DetailedMergeStatus: "mergeable",
-			ProjectHasPipelines: false,
-			Approvals:           mrdomain.Approvals{Approved: true, ApprovedBy: []string{"bob"}},
+			ProjectHasCI:        false,
+			Reviews:             mrdomain.Reviews{Approved: true, ApprovedBy: []string{"bob"}, ChangesRequestedBy: []string{}},
 		},
 	}
 	// REX_BLOCK is NOT set.
@@ -268,8 +268,8 @@ func TestDetectRuntimeBeforeArgDecodeAndMRWithoutRexBlock(t *testing.T) {
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"agent_send","arguments":{"id":42}}}`,
 		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"agent_inspect","arguments":{"id":42}}}`,
 		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"agent_close","arguments":{}}}`,
-		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"mr_inspect","arguments":{"url":"https://gitlab.com/g/p/-/merge_requests/7"}}}`,
-		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"mr_inspect","arguments":{"url":"https://github.com/octocat/hello-world/pull/7"}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"merge_request_inspect","arguments":{"url":"https://gitlab.com/g/p/-/merge_requests/7"}}}`,
+		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"merge_request_inspect","arguments":{"url":"https://github.com/octocat/hello-world/pull/7"}}}`,
 	)
 
 	if len(resps) != 6 {
@@ -336,10 +336,10 @@ func TestAllFiveToolsHappyAndErrorPaths(t *testing.T) {
 		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"agent_inspect","arguments":{"id":"block-child"}}}`,
 		// 6: agent_close succeeds
 		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"agent_close","arguments":{"id":"block-child"}}}`,
-		// 7: mr_inspect bad URL -> CallToolResult isError INVALID_ARGUMENT
-		`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"mr_inspect","arguments":{"url":"http://bad"}}}`,
-		// 8: mr_inspect forge error -> CallToolResult isError FORGE_UNAVAILABLE
-		`{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"mr_inspect","arguments":{"url":"https://gitlab.com/g/p/-/merge_requests/9"}}}`,
+		// 7: merge_request_inspect bad URL -> CallToolResult isError INVALID_ARGUMENT
+		`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"merge_request_inspect","arguments":{"url":"http://bad"}}}`,
+		// 8: merge_request_inspect forge error -> CallToolResult isError FORGE_UNAVAILABLE
+		`{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"merge_request_inspect","arguments":{"url":"https://gitlab.com/g/p/-/merge_requests/9"}}}`,
 	)
 
 	if len(resps) != 8 {

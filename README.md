@@ -32,7 +32,7 @@ env_vars = ["REX_BLOCK", "REX_SERVER"]
 
 ## Use
 
-CLI: `lak agent new|send|wait|inspect|close`. MCP exposes `agent_new`, `agent_send`, `agent_inspect`, `agent_close`, and `mr_inspect` (`wait` and `watch` run from the shell).
+CLI: `lak agent new|send|wait|inspect|close`. MCP exposes `agent_new`, `agent_send`, `agent_inspect`, `agent_close`, and `merge_request_inspect` (`wait` and `watch` run from the shell).
 
 - `send --submit` sends a message: it pastes the text and presses Enter in one go, and is refused while the agent is blocked at a prompt or has exited. Plain `send` types the text as is, such as an answer to that prompt.
 - After `new` or `send`, run `lak agent wait <id> --since <since>` in the background, one per agent.
@@ -45,7 +45,7 @@ CLI: `lak agent new|send|wait|inspect|close`. MCP exposes `agent_new`, `agent_se
 - GitLab uses your `glab` token (`GITLAB_TOKEN`, `GITLAB_ACCESS_TOKEN`, `OAUTH_TOKEN`, `glab-cli/config.yml`, or `glab auth status -t`).
 - GitHub uses your `gh` token (`GH_TOKEN`, `GITHUB_TOKEN`, `gh/hosts.yml`, or `gh auth token --hostname github.com`).
 
-`inspect` (MCP `mr_inspect`) shows state, pipeline/checks, threads and merge verdict; run `lak mr watch <url> --since <since>` in the background to wake on a push, pipeline/check result, comment, merge verdict change, draft toggle, or close.
+`inspect` (MCP `merge_request_inspect`) shows state, CI (`ci.pipeline` on GitLab, `ci.checks` on GitHub), reviews, threads and merge verdict; run `lak mr watch <url> --since <since>` in the background to wake on a push, CI result, comment, changes-requested update, merge verdict change, draft toggle, or close.
 
 ## Extensions (Tier 2)
 

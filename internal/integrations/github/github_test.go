@@ -58,7 +58,6 @@ func makePRPayload(overrides map[string]any, repoOverrides map[string]any) map[s
 			},
 		},
 		"statusCheckRollup": map[string]any{
-			"state": "SUCCESS",
 			"contexts": map[string]any{
 				"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil},
 				"nodes": []any{
@@ -71,13 +70,7 @@ func makePRPayload(overrides map[string]any, repoOverrides map[string]any) map[s
 						"completedAt": "2026-12-01T10:00:00Z",
 						"detailsUrl":  "https://github.com/octocat/hello-world/actions/runs/900/job/500",
 						"url":         "https://github.com/octocat/hello-world/runs/500",
-						"checkSuite": map[string]any{
-							"databaseId": 800,
-							"workflowRun": map[string]any{
-								"databaseId": 900,
-								"url":        "https://github.com/octocat/hello-world/actions/runs/900",
-							},
-						},
+						"isRequired":  false,
 					},
 				},
 			},
@@ -396,7 +389,6 @@ func TestForgeFullSnapshotMappingAndHTTP2(t *testing.T) {
 				},
 			},
 			"statusCheckRollup": map[string]any{
-				"state": "FAILURE",
 				"contexts": map[string]any{
 					"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil},
 					"nodes": []any{
@@ -410,10 +402,7 @@ func TestForgeFullSnapshotMappingAndHTTP2(t *testing.T) {
 							"completedAt": "2026-12-01T10:05:00Z",
 							"detailsUrl":  "https://github.com/octocat/hello-world/actions/runs/901/job/501",
 							"url":         "https://github.com/octocat/hello-world/runs/501",
-							"checkSuite": map[string]any{
-								"databaseId":  801,
-								"workflowRun": map[string]any{"databaseId": 901, "url": "https://github.com/octocat/hello-world/actions/runs/901"},
-							},
+							"isRequired":  true,
 						},
 						map[string]any{
 							"__typename":  "CheckRun",
@@ -424,16 +413,16 @@ func TestForgeFullSnapshotMappingAndHTTP2(t *testing.T) {
 							"completedAt": "2026-12-01T10:02:00Z",
 							"detailsUrl":  nil,
 							"url":         "https://github.com/octocat/hello-world/runs/502",
-							"checkSuite":  nil,
+							"isRequired":  false,
 						},
 						map[string]any{
 							"__typename": "StatusContext",
-							"id":         "SC_1",
 							"context":    "external/ci",
 							"state":      "ERROR",
 							"targetUrl":  "https://ci.example.com/build/7",
 							"createdAt":  "2026-12-01T10:01:00Z",
 							"updatedAt":  "2026-12-01T10:06:00Z",
+							"isRequired": false,
 						},
 					},
 				},
@@ -472,7 +461,7 @@ func TestForgeFullSnapshotMappingAndHTTP2(t *testing.T) {
 				"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil},
 				"nodes": []any{
 					map[string]any{
-						"id": "PRRT_1", "isResolved": false, "path": "internal/app.go",
+						"id": "PRRT_1", "isResolved": false, "isOutdated": true, "path": "internal/app.go", "line": nil, "originalLine": 88,
 						"comments": map[string]any{
 							"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil},
 							"nodes": []any{
@@ -532,25 +521,34 @@ func TestForgeFullSnapshotMappingAndHTTP2(t *testing.T) {
 	if seenUA.Load() != "lak" {
 		t.Fatalf("unexpected User-Agent: %v", seenUA.Load())
 	}
-	if snap.Username != "alice" || snap.State != domain.StateOpened || !snap.Draft || snap.DetailedMergeStatus != "not_approved" {
+	if snap.Forge != domain.ForgeGitHub || snap.Username != "alice" || snap.State != domain.StateOpen || !snap.Draft || snap.DetailedMergeStatus != "not_approved" {
 		t.Fatalf("unexpected snap basics: %+v", snap)
 	}
-	if snap.Approvals.Approved || snap.Approvals.ApprovalsLeft != 1 || !slices.Equal(snap.Approvals.ApprovedBy, []string{"bob"}) {
-		t.Fatalf("unexpected approvals: %+v", snap.Approvals)
+	if snap.Reviews.Approved || snap.Reviews.ApprovalsLeft != 1 ||
+		!slices.Equal(snap.Reviews.ApprovedBy, []string{"bob"}) ||
+		!slices.Equal(snap.Reviews.ChangesRequestedBy, []string{"carol"}) {
+		t.Fatalf("unexpected reviews: %+v", snap.Reviews)
 	}
-	if snap.Pipeline == nil || snap.Pipeline.ID != 901 || snap.Pipeline.Status != "failed" {
-		t.Fatalf("unexpected pipeline: %+v", snap.Pipeline)
+	if snap.CI == nil || snap.CI.Status != "failed" || snap.CI.Pipeline != nil || snap.CI.Checks == nil {
+		t.Fatalf("unexpected CI: %+v", snap.CI)
 	}
-	if snap.Pipeline.FinishedAt == nil || *snap.Pipeline.FinishedAt != "2026-12-01T10:06:00Z" {
-		t.Fatalf("expected max finishedAt 10:06:00Z, got %v", snap.Pipeline.FinishedAt)
+	if snap.CI.Checks.Total != 3 || snap.CI.Checks.Passed != 1 || snap.CI.Checks.Failed != 2 || snap.CI.Checks.Pending != 0 {
+		t.Fatalf("unexpected checks counts: %+v", snap.CI.Checks)
 	}
-	if len(snap.Pipeline.FailedJobs) != 2 ||
-		snap.Pipeline.FailedJobs[0].Name != "unit" ||
-		snap.Pipeline.FailedJobs[1].Name != "external/ci" ||
-		snap.Pipeline.FailedJobs[1].URL != "https://ci.example.com/build/7" {
-		t.Fatalf("unexpected failed jobs: %+v", snap.Pipeline.FailedJobs)
+	// Required check finished at 10:05:00Z; optional StatusContext finished at 10:06:00Z.
+	if snap.CI.FinishedAt == nil || *snap.CI.FinishedAt != "2026-12-01T10:05:00Z" {
+		t.Fatalf("expected required-gated finishedAt 10:05:00Z, got %v", snap.CI.FinishedAt)
 	}
-	if len(snap.UnresolvedThreads) != 1 || snap.UnresolvedThreads[0].Body != "fix edge case" || *snap.UnresolvedThreads[0].Path != "internal/app.go" {
+	if len(snap.CI.Failed) != 2 ||
+		snap.CI.Failed[0].Name != "unit" || snap.CI.Failed[0].Required == nil || !*snap.CI.Failed[0].Required ||
+		snap.CI.Failed[1].Name != "external/ci" || snap.CI.Failed[1].Required == nil || *snap.CI.Failed[1].Required ||
+		snap.CI.Failed[1].URL != "https://ci.example.com/build/7" {
+		t.Fatalf("unexpected failed checks: %+v", snap.CI.Failed)
+	}
+	if len(snap.UnresolvedThreads) != 1 || snap.UnresolvedThreads[0].Body != "fix edge case" ||
+		*snap.UnresolvedThreads[0].Path != "internal/app.go" ||
+		snap.UnresolvedThreads[0].Line == nil || *snap.UnresolvedThreads[0].Line != 88 ||
+		snap.UnresolvedThreads[0].Outdated == nil || !*snap.UnresolvedThreads[0].Outdated {
 		t.Fatalf("unexpected unresolved threads: %+v", snap.UnresolvedThreads)
 	}
 	// Notes sorted oldest-first: PRRC_3 (08:30), IC_1 (09:00), PRRC_1 (09:15), PRR_body (09:20).
@@ -629,11 +627,12 @@ func TestSubmittedReviewCommentUsesPublishedAtAndIgnoresPreSubmitEdit(t *testing
 	}
 
 	baseline := domain.Baseline{
-		Head:         snap.Head,
-		Pipeline:     &domain.BaselinePipeline{ID: 900, Status: domain.FinalSuccess, FinishedAt: snap.Pipeline.FinishedAt},
-		Verdict:      domain.Decide(*snap).Verdict,
-		Draft:        snap.Draft,
-		NotesThrough: &domain.NotesThrough{At: "2026-12-01T10:05:00Z", IDs: []string{"IC_mid"}},
+		Head:               snap.Head,
+		CI:                 &domain.BaselineCI{Key: snap.CIKey, Status: domain.FinalSuccess, FinishedAt: snap.CI.FinishedAt},
+		Verdict:            domain.Decide(*snap).Verdict,
+		Draft:              snap.Draft,
+		ChangesRequestedBy: []string{},
+		NotesThrough:       &domain.NotesThrough{At: "2026-12-01T10:05:00Z", IDs: []string{"IC_mid"}},
 	}
 	changes, _ := domain.DetectChanges(baseline, *snap)
 	if len(changes) != 1 || changes[0].ChangeKind() != "comments" {
@@ -645,17 +644,16 @@ func TestSubmittedReviewCommentUsesPublishedAtAndIgnoresPreSubmitEdit(t *testing
 	}
 }
 
-func TestPipelineAggregationAndMergeStatuses(t *testing.T) {
+func TestCIAggregationRequiredOptionalAndMergeStatuses(t *testing.T) {
 	cases := []struct {
-		name           string
-		overrides      map[string]any
-		repoOverrides  map[string]any
-		wantStatus     string
-		wantPipelineID int64
-		wantNilPipe    bool
-		wantHasCI      bool
-		wantVerdict    domain.Verdict
-		wantReasonSub  string
+		name          string
+		overrides     map[string]any
+		repoOverrides map[string]any
+		wantStatus    string
+		wantNilCI     bool
+		wantHasCI     bool
+		wantVerdict   domain.Verdict
+		wantReasonSub string
 	}{
 		{
 			name: "no workflows and no checks is READY project has no CI",
@@ -665,7 +663,7 @@ func TestPipelineAggregationAndMergeStatuses(t *testing.T) {
 				"reviewDecision":    nil,
 			},
 			repoOverrides: map[string]any{"workflows": nil},
-			wantNilPipe:   true,
+			wantNilCI:     true,
 			wantHasCI:     false,
 			wantVerdict:   domain.VerdictReady,
 			wantReasonSub: "project has no CI",
@@ -675,16 +673,15 @@ func TestPipelineAggregationAndMergeStatuses(t *testing.T) {
 			overrides: map[string]any{
 				"statusCheckRollup": nil,
 			},
-			wantNilPipe:   true,
+			wantNilCI:     true,
 			wantHasCI:     true,
 			wantVerdict:   domain.VerdictWaiting,
-			wantReasonSub: "no pipeline for the head commit yet",
+			wantReasonSub: "no CI for the head commit yet",
 		},
 		{
 			name: "running check outranks already failed check until finished",
 			overrides: map[string]any{
 				"statusCheckRollup": map[string]any{
-					"state": "PENDING",
 					"contexts": map[string]any{
 						"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil},
 						"nodes": []any{
@@ -694,17 +691,65 @@ func TestPipelineAggregationAndMergeStatuses(t *testing.T) {
 					},
 				},
 			},
-			wantStatus:     "running",
-			wantPipelineID: 11,
-			wantHasCI:      true,
-			wantVerdict:    domain.VerdictWaiting,
-			wantReasonSub:  "pipeline 11 running",
+			wantStatus:    "running",
+			wantHasCI:     true,
+			wantVerdict:   domain.VerdictWaiting,
+			wantReasonSub: "1 check(s) pending",
+		},
+		{
+			name: "optional check failing while required checks pass is READY with optional noted",
+			overrides: map[string]any{
+				"mergeStateStatus": "UNSTABLE",
+				"baseRef": map[string]any{
+					"refUpdateRule": map[string]any{
+						"requiredApprovingReviewCount": 1,
+						"requiredStatusCheckContexts":  []string{"build"},
+					},
+				},
+				"statusCheckRollup": map[string]any{
+					"contexts": map[string]any{
+						"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil},
+						"nodes": []any{
+							map[string]any{"__typename": "CheckRun", "databaseId": 10, "name": "build", "status": "COMPLETED", "conclusion": "SUCCESS", "completedAt": "2026-12-01T10:00:00Z", "isRequired": true},
+							map[string]any{"__typename": "CheckRun", "databaseId": 11, "name": "codecov/patch", "status": "COMPLETED", "conclusion": "FAILURE", "completedAt": "2026-12-01T10:01:00Z", "isRequired": false},
+						},
+					},
+				},
+			},
+			wantStatus:    "success",
+			wantHasCI:     true,
+			wantVerdict:   domain.VerdictReady,
+			wantReasonSub: "1 optional failed",
+		},
+		{
+			name: "BLOCKED with unstarted required checks surfaces missing required checks",
+			overrides: map[string]any{
+				"mergeStateStatus": "BLOCKED",
+				"reviewDecision":   "APPROVED",
+				"baseRef": map[string]any{
+					"refUpdateRule": map[string]any{
+						"requiredApprovingReviewCount": 1,
+						"requiredStatusCheckContexts":  []string{"build (linux)", "build (macos)"},
+					},
+				},
+				"statusCheckRollup": map[string]any{
+					"contexts": map[string]any{
+						"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil},
+						"nodes": []any{
+							map[string]any{"__typename": "CheckRun", "databaseId": 12, "name": "labeler", "status": "COMPLETED", "conclusion": "SKIPPED", "completedAt": "2026-12-01T10:00:00Z", "isRequired": false},
+						},
+					},
+				},
+			},
+			wantStatus:    "success",
+			wantHasCI:     true,
+			wantVerdict:   domain.VerdictNotMergeable,
+			wantReasonSub: "missing required checks: build (linux), build (macos)",
 		},
 		{
 			name: "waiting deployment approval maps to manual",
 			overrides: map[string]any{
 				"statusCheckRollup": map[string]any{
-					"state": "PENDING",
 					"contexts": map[string]any{
 						"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil},
 						"nodes": []any{
@@ -713,17 +758,15 @@ func TestPipelineAggregationAndMergeStatuses(t *testing.T) {
 					},
 				},
 			},
-			wantStatus:     "manual",
-			wantPipelineID: 20,
-			wantHasCI:      true,
-			wantVerdict:    domain.VerdictNotMergeable,
-			wantReasonSub:  "waits on a manual job",
+			wantStatus:    "manual",
+			wantHasCI:     true,
+			wantVerdict:   domain.VerdictNotMergeable,
+			wantReasonSub: "checks wait on manual approval",
 		},
 		{
 			name: "canceled check run maps to canceled",
 			overrides: map[string]any{
 				"statusCheckRollup": map[string]any{
-					"state": "FAILURE",
 					"contexts": map[string]any{
 						"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil},
 						"nodes": []any{
@@ -732,30 +775,27 @@ func TestPipelineAggregationAndMergeStatuses(t *testing.T) {
 					},
 				},
 			},
-			wantStatus:     "canceled",
-			wantPipelineID: 30,
-			wantHasCI:      true,
-			wantVerdict:    domain.VerdictPipelineFailed,
-			wantReasonSub:  "pipeline 30 canceled",
+			wantStatus:    "canceled",
+			wantHasCI:     true,
+			wantVerdict:   domain.VerdictCIFailed,
+			wantReasonSub: "checks canceled",
 		},
 		{
-			name: "legacy status context only uses id 0 and checks wording",
+			name: "legacy status context failure names failing context",
 			overrides: map[string]any{
 				"statusCheckRollup": map[string]any{
-					"state": "FAILURE",
 					"contexts": map[string]any{
 						"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil},
 						"nodes": []any{
-							map[string]any{"__typename": "StatusContext", "id": "SC_9", "context": "jenkins", "state": "FAILURE", "createdAt": "2026-12-01T10:00:00Z"},
+							map[string]any{"__typename": "StatusContext", "context": "jenkins", "state": "FAILURE", "createdAt": "2026-12-01T10:00:00Z"},
 						},
 					},
 				},
 			},
-			wantStatus:     "failed",
-			wantPipelineID: 0,
-			wantHasCI:      true,
-			wantVerdict:    domain.VerdictPipelineFailed,
-			wantReasonSub:  "checks failed",
+			wantStatus:    "failed",
+			wantHasCI:     true,
+			wantVerdict:   domain.VerdictCIFailed,
+			wantReasonSub: "1 check(s) failed: jenkins",
 		},
 		{
 			name:          "CONFLICTING maps to CONFLICTS",
@@ -774,20 +814,26 @@ func TestPipelineAggregationAndMergeStatuses(t *testing.T) {
 			wantReasonSub: "merge status checking",
 		},
 		{
-			name:          "BEHIND maps to NOT_MERGEABLE behind",
+			name:          "BEHIND maps to NOT_MERGEABLE branch behind target",
 			overrides:     map[string]any{"mergeStateStatus": "BEHIND"},
 			wantStatus:    "success",
 			wantHasCI:     true,
 			wantVerdict:   domain.VerdictNotMergeable,
-			wantReasonSub: "merge status behind",
+			wantReasonSub: "branch is behind target branch",
 		},
 		{
-			name:          "BLOCKED with CHANGES_REQUESTED maps to changes_requested",
-			overrides:     map[string]any{"mergeStateStatus": "BLOCKED", "reviewDecision": "CHANGES_REQUESTED"},
+			name: "BLOCKED with CHANGES_REQUESTED names reviewer",
+			overrides: map[string]any{
+				"mergeStateStatus": "BLOCKED",
+				"reviewDecision":   "CHANGES_REQUESTED",
+				"latestOpinionatedReviews": map[string]any{
+					"nodes": []any{map[string]any{"state": "CHANGES_REQUESTED", "author": map[string]any{"login": "carol"}}},
+				},
+			},
 			wantStatus:    "success",
 			wantHasCI:     true,
 			wantVerdict:   domain.VerdictNotMergeable,
-			wantReasonSub: "merge status changes_requested",
+			wantReasonSub: "changes requested by carol",
 		},
 		{
 			name:          "MERGED maps to MERGED_OR_CLOSED",
@@ -795,7 +841,7 @@ func TestPipelineAggregationAndMergeStatuses(t *testing.T) {
 			wantStatus:    "success",
 			wantHasCI:     true,
 			wantVerdict:   domain.VerdictMergedOrClosed,
-			wantReasonSub: "MR is merged",
+			wantReasonSub: "merged",
 		},
 	}
 
@@ -812,25 +858,22 @@ func TestPipelineAggregationAndMergeStatuses(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Read: %v", err)
 			}
-			if snap.ProjectHasPipelines != tc.wantHasCI {
-				t.Fatalf("ProjectHasPipelines = %v, want %v", snap.ProjectHasPipelines, tc.wantHasCI)
+			if snap.ProjectHasCI != tc.wantHasCI {
+				t.Fatalf("ProjectHasCI = %v, want %v", snap.ProjectHasCI, tc.wantHasCI)
 			}
-			if tc.wantNilPipe {
-				if snap.Pipeline != nil {
-					t.Fatalf("expected nil pipeline, got %+v", snap.Pipeline)
+			if tc.wantNilCI {
+				if snap.CI != nil {
+					t.Fatalf("expected nil CI, got %+v", snap.CI)
 				}
 			} else {
-				if snap.Pipeline == nil {
-					t.Fatal("expected non-nil pipeline")
+				if snap.CI == nil {
+					t.Fatal("expected non-nil CI")
 				}
-				if snap.Pipeline.Status != tc.wantStatus {
-					t.Fatalf("pipeline status = %q, want %q", snap.Pipeline.Status, tc.wantStatus)
+				if snap.CI.Status != tc.wantStatus {
+					t.Fatalf("CI status = %q, want %q", snap.CI.Status, tc.wantStatus)
 				}
-				if tc.wantPipelineID > 0 && snap.Pipeline.ID != tc.wantPipelineID {
-					t.Fatalf("pipeline id = %d, want %d", snap.Pipeline.ID, tc.wantPipelineID)
-				}
-				if tc.wantStatus == "running" && snap.Pipeline.FinishedAt != nil {
-					t.Fatalf("running pipeline must have nil FinishedAt, got %v", *snap.Pipeline.FinishedAt)
+				if tc.wantStatus == "running" && snap.CI.FinishedAt != nil {
+					t.Fatalf("running CI must have nil FinishedAt, got %v", *snap.CI.FinishedAt)
 				}
 			}
 			mv := domain.Decide(*snap)
@@ -1121,8 +1164,8 @@ func TestParallelPaginationAndPerThreadComments(t *testing.T) {
 	if !allParallelHit.Load() {
 		t.Fatal("expected comments, reviews, reviewThreads, and checks to paginate concurrently")
 	}
-	if snap.Pipeline == nil || snap.Pipeline.Status != "failed" || len(snap.Pipeline.FailedJobs) != 1 || snap.Pipeline.FailedJobs[0].Name != "page2-fail" {
-		t.Fatalf("unexpected paginated pipeline: %+v", snap.Pipeline)
+	if snap.CI == nil || snap.CI.Status != "failed" || len(snap.CI.Failed) != 1 || snap.CI.Failed[0].Name != "page2-fail" {
+		t.Fatalf("unexpected paginated CI: %+v", snap.CI)
 	}
 	if len(snap.UnresolvedThreads) != 2 {
 		t.Fatalf("expected 2 unresolved threads across pages, got %+v", snap.UnresolvedThreads)

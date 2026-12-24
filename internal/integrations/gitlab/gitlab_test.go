@@ -529,6 +529,12 @@ func TestForgeFullSnapshotMappingAndHTTP2(t *testing.T) {
 			"approved":      true,
 			"approvalsLeft": nil,
 			"approvedBy":    map[string]any{"nodes": []any{map[string]any{"username": "bob"}}},
+			"reviewers": map[string]any{
+				"nodes": []any{
+					map[string]any{"username": "bob", "mergeRequestInteraction": map[string]any{"reviewState": "APPROVED"}},
+					map[string]any{"username": "carol", "mergeRequestInteraction": map[string]any{"reviewState": "REQUESTED_CHANGES"}},
+				},
+			},
 			"headPipeline": map[string]any{
 				"id":         "gid://gitlab/Ci::Pipeline/100",
 				"status":     "FAILED",
@@ -557,7 +563,7 @@ func TestForgeFullSnapshotMappingAndHTTP2(t *testing.T) {
 				"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil},
 				"nodes": []any{
 					map[string]any{"resolvable": true, "resolved": true, "notes": map[string]any{"nodes": []any{map[string]any{"body": "done", "url": testWeb + "#2", "author": map[string]any{"username": "alice"}, "position": nil}}}},
-					map[string]any{"resolvable": true, "resolved": false, "notes": map[string]any{"nodes": []any{map[string]any{"body": "please fix", "url": testWeb + "#3", "author": map[string]any{"username": "bob"}, "position": map[string]any{"filePath": "src/b.ts"}}}}},
+					map[string]any{"resolvable": true, "resolved": false, "notes": map[string]any{"nodes": []any{map[string]any{"body": "please fix", "url": testWeb + "#3", "author": map[string]any{"username": "bob"}, "position": map[string]any{"filePath": "src/b.ts", "newLine": 42, "oldLine": nil}}}}},
 					map[string]any{"resolvable": false, "resolved": false, "notes": map[string]any{"nodes": []any{map[string]any{"body": "fyi", "url": testWeb + "#4", "author": nil, "position": nil}}}},
 				},
 			},
@@ -585,20 +591,25 @@ func TestForgeFullSnapshotMappingAndHTTP2(t *testing.T) {
 	if seenAuth.Load() != "Bearer glpat-secret" {
 		t.Fatalf("unexpected auth header: %v", seenAuth.Load())
 	}
-	if snap.Username != "alice" || !snap.Draft || snap.DetailedMergeStatus != "not_approved" {
+	if snap.Forge != domain.ForgeGitLab || snap.State != domain.StateOpen || snap.Username != "alice" || !snap.Draft || snap.DetailedMergeStatus != "not_approved" {
 		t.Fatalf("unexpected snap basics: %+v", snap)
 	}
-	if snap.Pipeline == nil || snap.Pipeline.ID != 100 || snap.Pipeline.Status != "failed" {
-		t.Fatalf("unexpected pipeline: %+v", snap.Pipeline)
+	if !slices.Equal(snap.Reviews.ChangesRequestedBy, []string{"carol"}) {
+		t.Fatalf("unexpected changes_requested_by: %+v", snap.Reviews.ChangesRequestedBy)
 	}
-	if len(snap.Pipeline.FailedJobs) != 2 || snap.Pipeline.FailedJobs[0].Name != "unit" ||
-		snap.Pipeline.FailedJobs[1].Name != "e2e" || snap.Pipeline.FailedJobs[1].URL != testWeb+"/-/pipelines/100" {
-		t.Fatalf("unexpected failed jobs: %+v", snap.Pipeline.FailedJobs)
+	if snap.CI == nil || snap.CI.Pipeline == nil || snap.CI.Pipeline.ID != 100 || snap.CI.Status != "failed" || snap.CI.Checks != nil {
+		t.Fatalf("unexpected CI: %+v", snap.CI)
 	}
-	if len(snap.Pipeline.Downstream) != 2 || snap.Pipeline.Downstream[0].Status != "manual" || snap.Pipeline.Downstream[1].Status != "failed" {
-		t.Fatalf("unexpected downstream: %+v", snap.Pipeline.Downstream)
+	if len(snap.CI.Failed) != 2 || snap.CI.Failed[0].Name != "unit" ||
+		snap.CI.Failed[1].Name != "e2e" || snap.CI.Failed[1].URL != testWeb+"/-/pipelines/100" {
+		t.Fatalf("unexpected failed jobs: %+v", snap.CI.Failed)
 	}
-	if len(snap.UnresolvedThreads) != 1 || snap.UnresolvedThreads[0].Body != "please fix" || *snap.UnresolvedThreads[0].Path != "src/b.ts" {
+	if len(snap.CI.Pipeline.Downstream) != 2 || snap.CI.Pipeline.Downstream[0].Status != "manual" || snap.CI.Pipeline.Downstream[1].Status != "failed" {
+		t.Fatalf("unexpected downstream: %+v", snap.CI.Pipeline.Downstream)
+	}
+	if len(snap.UnresolvedThreads) != 1 || snap.UnresolvedThreads[0].Body != "please fix" ||
+		*snap.UnresolvedThreads[0].Path != "src/b.ts" || snap.UnresolvedThreads[0].Line == nil || *snap.UnresolvedThreads[0].Line != 42 ||
+		snap.UnresolvedThreads[0].Outdated != nil {
 		t.Fatalf("unexpected unresolved threads: %+v", snap.UnresolvedThreads)
 	}
 	if len(snap.Notes) != 2 || snap.Notes[0].ID != "2" || snap.Notes[1].ID != "3" {
@@ -949,8 +960,8 @@ func TestBatchedAndLRUCachedCommitParents(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first Read error: %v", err)
 	}
-	if snap.Pipeline == nil || snap.Pipeline.ID != 202 || snap.Pipeline.Status != "running" {
-		t.Fatalf("unexpected selected pipeline: %+v", snap.Pipeline)
+	if snap.CI == nil || snap.CI.Pipeline == nil || snap.CI.Pipeline.ID != 202 || snap.CI.Status != "running" {
+		t.Fatalf("unexpected selected CI: %+v", snap.CI)
 	}
 	if !sawEscapedURI.Load() {
 		t.Fatal("expected %2F preserved in REST commit URL")
@@ -972,8 +983,8 @@ func TestBatchedAndLRUCachedCommitParents(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second Read error: %v", err)
 	}
-	if snap2.Pipeline == nil || snap2.Pipeline.ID != 202 {
-		t.Fatalf("unexpected second pipeline: %+v", snap2.Pipeline)
+	if snap2.CI == nil || snap2.CI.Pipeline == nil || snap2.CI.Pipeline.ID != 202 {
+		t.Fatalf("unexpected second CI: %+v", snap2.CI)
 	}
 	// Only shaErrLater (403, not cached) is called again -> total 4 (not 6!)
 	if restCalls.Load() != 4 {
@@ -1170,8 +1181,8 @@ func TestWatchWakesImmediatelyOnEditedNoteDraftThreadResolveAndFallbackPipeline(
 		if r.err != nil || r.out.Status != domain.WatchWoke {
 			t.Fatalf("got out=%+v err=%v", r.out, r.err)
 		}
-		if len(r.out.Changes) < 1 || r.out.Changes[0].ChangeKind() != "pipeline_finished" {
-			t.Fatalf("expected pipeline_finished change, got %+v", r.out.Changes)
+		if len(r.out.Changes) < 1 || r.out.Changes[0].ChangeKind() != "ci_finished" {
+			t.Fatalf("expected ci_finished change, got %+v", r.out.Changes)
 		}
 		if mrReads.Load() != 2 {
 			t.Fatalf("expected wake on tick 2, took %d reads", mrReads.Load())

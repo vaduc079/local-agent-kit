@@ -175,8 +175,8 @@ func registeredTools() []toolDefinition {
 			},
 		},
 		{
-			Name:        "mr_inspect",
-			Description: "Show a GitLab MR or GitHub PR's state, head, pipeline/checks, approvals, unresolved threads, and merge verdict now. Returns since for `lak mr watch`.",
+			Name:        "merge_request_inspect",
+			Description: "Show a GitLab MR or GitHub PR's state, head, CI, reviews, unresolved threads, and merge verdict now. Returns since for `lak mr watch`.",
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"url"},
@@ -191,14 +191,18 @@ func registeredTools() []toolDefinition {
 			OutputSchema: map[string]any{
 				"type": "object",
 				"required": []string{
-					"url", "state", "draft", "head", "merge", "pipeline",
-					"approvals", "unresolved_threads", "since", "hints",
+					"forge", "url", "state", "draft", "head", "merge", "ci",
+					"reviews", "unresolved_threads", "since", "hints",
 				},
 				"properties": map[string]any{
+					"forge": map[string]any{
+						"type": "string",
+						"enum": []string{"gitlab", "github"},
+					},
 					"url": map[string]any{"type": "string"},
 					"state": map[string]any{
 						"type": "string",
-						"enum": []string{"opened", "closed", "merged", "locked"},
+						"enum": []string{"open", "closed", "merged", "locked"},
 					},
 					"draft": map[string]any{"type": "boolean"},
 					"head":  map[string]any{"type": "string"},
@@ -210,42 +214,59 @@ func registeredTools() []toolDefinition {
 								"type": "string",
 								"enum": []string{
 									"READY", "WAITING", "CONFLICTS", "UNRESOLVED_THREADS",
-									"PIPELINE_FAILED", "NOT_MERGEABLE", "MERGED_OR_CLOSED",
+									"CI_FAILED", "NOT_MERGEABLE", "MERGED_OR_CLOSED",
 								},
 							},
 							"reason": map[string]any{"type": "string"},
 						},
 					},
-					"pipeline": map[string]any{
+					"ci": map[string]any{
 						"anyOf": []any{
 							map[string]any{
 								"type":     "object",
-								"required": []string{"id", "status", "url", "finished_at", "failed_jobs", "downstream"},
+								"required": []string{"status", "url", "finished_at", "failed"},
 								"properties": map[string]any{
-									"id":          map[string]any{"type": "integer"},
 									"status":      map[string]any{"type": "string"},
 									"url":         map[string]any{"type": "string"},
 									"finished_at": map[string]any{"type": []string{"string", "null"}},
-									"failed_jobs": map[string]any{
+									"failed": map[string]any{
 										"type": "array",
 										"items": map[string]any{
 											"type":     "object",
 											"required": []string{"name", "url"},
 											"properties": map[string]any{
-												"name": map[string]any{"type": "string"},
-												"url":  map[string]any{"type": "string"},
+												"name":     map[string]any{"type": "string"},
+												"url":      map[string]any{"type": "string"},
+												"required": map[string]any{"type": "boolean"},
 											},
 										},
 									},
-									"downstream": map[string]any{
-										"type": "array",
-										"items": map[string]any{
-											"type":     "object",
-											"required": []string{"job", "status"},
-											"properties": map[string]any{
-												"job":    map[string]any{"type": "string"},
-												"status": map[string]any{"type": "string"},
+									"pipeline": map[string]any{
+										"type":     "object",
+										"required": []string{"id", "downstream"},
+										"properties": map[string]any{
+											"id": map[string]any{"type": "integer"},
+											"downstream": map[string]any{
+												"type": "array",
+												"items": map[string]any{
+													"type":     "object",
+													"required": []string{"job", "status"},
+													"properties": map[string]any{
+														"job":    map[string]any{"type": "string"},
+														"status": map[string]any{"type": "string"},
+													},
+												},
 											},
+										},
+									},
+									"checks": map[string]any{
+										"type":     "object",
+										"required": []string{"total", "passed", "failed", "pending"},
+										"properties": map[string]any{
+											"total":   map[string]any{"type": "integer"},
+											"passed":  map[string]any{"type": "integer"},
+											"failed":  map[string]any{"type": "integer"},
+											"pending": map[string]any{"type": "integer"},
 										},
 									},
 								},
@@ -253,26 +274,29 @@ func registeredTools() []toolDefinition {
 							map[string]any{"type": "null"},
 						},
 					},
-					"approvals": map[string]any{
+					"reviews": map[string]any{
 						"type":     "object",
-						"required": []string{"approved", "approvals_left", "approved_by"},
+						"required": []string{"approved", "approvals_left", "approved_by", "changes_requested_by"},
 						"properties": map[string]any{
-							"approved":       map[string]any{"type": "boolean"},
-							"approvals_left": map[string]any{"type": "integer"},
-							"approved_by":    stringArraySchema(),
+							"approved":             map[string]any{"type": "boolean"},
+							"approvals_left":       map[string]any{"type": "integer"},
+							"approved_by":          stringArraySchema(),
+							"changes_requested_by": stringArraySchema(),
 						},
 					},
 					"unresolved_threads": map[string]any{
 						"type": "array",
 						"items": map[string]any{
 							"type":     "object",
-							"required": []string{"author", "by_you", "path", "snippet", "url"},
+							"required": []string{"author", "by_you", "path", "line", "snippet", "url"},
 							"properties": map[string]any{
-								"author":  map[string]any{"type": "string"},
-								"by_you":  map[string]any{"type": "boolean"},
-								"path":    map[string]any{"type": []string{"string", "null"}},
-								"snippet": map[string]any{"type": "string"},
-								"url":     map[string]any{"type": "string"},
+								"author":   map[string]any{"type": "string"},
+								"by_you":   map[string]any{"type": "boolean"},
+								"path":     map[string]any{"type": []string{"string", "null"}},
+								"line":     map[string]any{"type": []string{"integer", "null"}},
+								"outdated": map[string]any{"type": "boolean"},
+								"snippet":  map[string]any{"type": "string"},
+								"url":      map[string]any{"type": "string"},
 							},
 						},
 					},
@@ -343,7 +367,7 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 		return s.callAgentInspect(ctx, rawArgs), nil
 	case "agent_close":
 		return s.callAgentClose(ctx, rawArgs), nil
-	case "mr_inspect":
+	case "merge_request_inspect":
 		return s.callMRInspect(ctx, rawArgs), nil
 	default:
 		return CallToolResult{}, &jsonRPCError{

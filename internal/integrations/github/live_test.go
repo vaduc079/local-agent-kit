@@ -52,10 +52,10 @@ func TestLiveGitHubPR(t *testing.T) {
 		shortHead = shortHead[:8]
 	}
 
-	var pipelineStatus *string
-	if snap.Pipeline != nil {
-		s := snap.Pipeline.Status
-		pipelineStatus = &s
+	var ciStatus *string
+	if snap.CI != nil {
+		s := snap.CI.Status
+		ciStatus = &s
 	}
 
 	// Redacted summary for the run log: no tokens, bodies, usernames, or URLs.
@@ -65,9 +65,10 @@ func TestLiveGitHubPR(t *testing.T) {
 		Head                string         `json:"head"`
 		DetailedMergeStatus string         `json:"detailed_merge_status"`
 		Verdict             domain.Verdict `json:"verdict"`
-		Pipeline            *string        `json:"pipeline"`
-		ProjectHasPipelines bool           `json:"project_has_pipelines"`
+		CI                  *string        `json:"ci"`
+		ProjectHasCI        bool           `json:"project_has_ci"`
 		ApprovalsLeft       int            `json:"approvals_left"`
+		ChangesRequested    int            `json:"changes_requested"`
 		UnresolvedThreads   int            `json:"unresolved_threads"`
 		Notes               int            `json:"notes"`
 	}{
@@ -76,9 +77,10 @@ func TestLiveGitHubPR(t *testing.T) {
 		Head:                shortHead,
 		DetailedMergeStatus: snap.DetailedMergeStatus,
 		Verdict:             domain.Decide(*snap).Verdict,
-		Pipeline:            pipelineStatus,
-		ProjectHasPipelines: snap.ProjectHasPipelines,
-		ApprovalsLeft:       snap.Approvals.ApprovalsLeft,
+		CI:                  ciStatus,
+		ProjectHasCI:        snap.ProjectHasCI,
+		ApprovalsLeft:       snap.Reviews.ApprovalsLeft,
+		ChangesRequested:    len(snap.Reviews.ChangesRequestedBy),
 		UnresolvedThreads:   len(snap.UnresolvedThreads),
 		Notes:               len(snap.Notes),
 	}
