@@ -81,23 +81,27 @@ func sampleRef(t *testing.T) domain.MrRef {
 
 func sampleSnap(head string) *domain.MrSnapshot {
 	return &domain.MrSnapshot{
+		Forge:               domain.ForgeGitLab,
 		Username:            "alice",
-		State:               domain.StateOpened,
+		State:               domain.StateOpen,
 		Draft:               false,
 		Head:                head,
 		DetailedMergeStatus: "checking",
 		Conflicts:           false,
-		Pipeline: &domain.Pipeline{
-			ID:         10,
-			Status:     "running",
-			URL:        "https://gitlab.com/group/project/-/pipelines/10",
-			FailedJobs: []domain.Job{},
-			Downstream: []domain.Downstream{},
+		CI: &domain.CI{
+			Status: "running",
+			URL:    "https://gitlab.com/group/project/-/pipelines/10",
+			Failed: []domain.FailedCheck{},
+			Pipeline: &domain.PipelineDetail{
+				ID:         10,
+				Downstream: []domain.Downstream{},
+			},
 		},
-		ProjectHasPipelines: true,
-		Approvals:           domain.Approvals{Approved: false, ApprovalsLeft: 1, ApprovedBy: []string{}},
-		UnresolvedThreads:   []domain.UnresolvedThread{},
-		Notes:               []domain.Note{},
+		CIKey:             "10",
+		ProjectHasCI:      true,
+		Reviews:           domain.Reviews{Approved: false, ApprovalsLeft: 1, ApprovedBy: []string{}, ChangesRequestedBy: []string{}},
+		UnresolvedThreads: []domain.UnresolvedThread{},
+		Notes:             []domain.Note{},
 	}
 }
 
@@ -380,7 +384,7 @@ func TestWatchAlwaysRunsFullReadAndWakesOnEveryChange(t *testing.T) {
 	s1 := sampleSnap("aaa111")
 	s1.Draft = true
 	s1.DetailedMergeStatus = "draft_status"
-	s1.Pipeline.Status = "success"
+	s1.CI.Status = "success"
 	s1.UnresolvedThreads = []domain.UnresolvedThread{
 		{Author: "bob", Body: "fix this", URL: ref.URL + "#note_10"},
 	}
@@ -393,7 +397,7 @@ func TestWatchAlwaysRunsFullReadAndWakesOnEveryChange(t *testing.T) {
 	s2 := sampleSnap("aaa111")
 	s2.Draft = true
 	s2.DetailedMergeStatus = "draft_status"
-	s2.Pipeline.Status = "success"
+	s2.CI.Status = "success"
 	s2.UnresolvedThreads = []domain.UnresolvedThread{}
 	s2.Notes = []domain.Note{
 		{ID: "10", Author: "bob", Body: "fix this (edited)", URL: ref.URL + "#note_10", CreatedAt: "2026-12-20T00:00:00Z", EditedAt: &edited},
@@ -440,5 +444,38 @@ func TestWatchAlwaysRunsFullReadAndWakesOnEveryChange(t *testing.T) {
 	}
 	if calls := forge.getCalls(); len(calls) != 2 || calls[1].opts.NotesAfter != "2026-12-20T00:01:00Z" {
 		t.Fatalf("unexpected forge calls: %+v", calls)
+	}
+}
+
+func TestForgeRouterDispatchesByForgeKind(t *testing.T) {
+	gl := &fakeForge{responses: []fakeForgeResponse{{snap: sampleSnap("gl-head")}}}
+	gh := &fakeForge{responses: []fakeForgeResponse{{snap: sampleSnap("gh-head")}}}
+	router := NewForgeRouter(map[domain.ForgeKind]Forge{
+		domain.ForgeGitLab: gl,
+		domain.ForgeGitHub: gh,
+	})
+
+	glRef, err := domain.ParseMrRef("https://gitlab.com/g/p/-/merge_requests/1")
+	if err != nil {
+		t.Fatalf("ParseMrRef gitlab: %v", err)
+	}
+	ghRef, err := domain.ParseMrRef("https://github.com/o/r/pull/2")
+	if err != nil {
+		t.Fatalf("ParseMrRef github: %v", err)
+	}
+
+	s1, err := router.Read(context.Background(), glRef, ReadOptions{})
+	if err != nil || s1.Head != "gl-head" {
+		t.Fatalf("gitlab dispatch: snap=%+v err=%v", s1, err)
+	}
+	s2, err := router.Read(context.Background(), ghRef, ReadOptions{})
+	if err != nil || s2.Head != "gh-head" {
+		t.Fatalf("github dispatch: snap=%+v err=%v", s2, err)
+	}
+
+	_, err = router.Read(context.Background(), domain.MrRef{Forge: "bitbucket"}, ReadOptions{})
+	var mrErr *domain.MrError
+	if !errors.As(err, &mrErr) || mrErr.Code != domain.ErrInvalidArgument {
+		t.Fatalf("expected INVALID_ARGUMENT for unsupported forge, got %v", err)
 	}
 }

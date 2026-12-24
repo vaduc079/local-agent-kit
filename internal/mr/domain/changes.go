@@ -2,6 +2,7 @@ package domain
 
 import (
 	"slices"
+	"strconv"
 
 	"github.com/vaduc079/local-agent-kit/internal/shared"
 )
@@ -20,28 +21,29 @@ func Snippet(body string) string {
 	return body
 }
 
-// BaselineOf captures the baseline state of a merge request snapshot so a subsequent watch
+// BaselineOf captures the baseline state of a merge/pull request snapshot so a subsequent watch
 // reports only what changes after it.
 func BaselineOf(mr MrSnapshot, notesThrough *NotesThrough) Baseline {
-	var pipeline *BaselinePipeline
-	if mr.Pipeline != nil && IsFinalStatus(mr.Pipeline.Status) {
+	var ci *BaselineCI
+	if mr.CI != nil && IsFinalStatus(mr.CI.Status) {
 		var fin *string
-		if mr.Pipeline.FinishedAt != nil {
-			s := *mr.Pipeline.FinishedAt
+		if mr.CI.FinishedAt != nil {
+			s := *mr.CI.FinishedAt
 			fin = &s
 		}
-		pipeline = &BaselinePipeline{
-			ID:         mr.Pipeline.ID,
-			Status:     FinalStatus(mr.Pipeline.Status),
+		ci = &BaselineCI{
+			Key:        resolvedCIKey(mr),
+			Status:     FinalStatus(mr.CI.Status),
 			FinishedAt: fin,
 		}
 	}
 	return Baseline{
-		Head:         mr.Head,
-		Pipeline:     pipeline,
-		Verdict:      Decide(mr).Verdict,
-		Draft:        mr.Draft,
-		NotesThrough: advanceNotesThrough(notesThrough, mr.Notes),
+		Head:               mr.Head,
+		CI:                 ci,
+		Verdict:            Decide(mr).Verdict,
+		Draft:              mr.Draft,
+		ChangesRequestedBy: sortedUnique(mr.Reviews.ChangesRequestedBy),
+		NotesThrough:       advanceNotesThrough(notesThrough, mr.Notes),
 	}
 }
 
@@ -60,26 +62,36 @@ func DetectChanges(baseline Baseline, mr MrSnapshot) ([]Change, Baseline) {
 		})
 	}
 
-	reported := baseline.Pipeline
+	reported := baseline.CI
 	if pushed {
 		reported = nil
 	}
-	pipeline := mr.Pipeline
-	pipelineFinished := pipeline != nil && IsFinalStatus(pipeline.Status) && isNewFinish(reported, pipeline)
-	if pipelineFinished {
-		failedJobs := pipeline.FailedJobs
-		if failedJobs == nil {
-			failedJobs = []Job{}
+	ci := mr.CI
+	ciFinished := ci != nil && IsFinalStatus(ci.Status) && isNewFinish(reported, resolvedCIKey(mr), ci)
+	if ciFinished {
+		failed := ci.Failed
+		if failed == nil {
+			failed = []FailedCheck{}
 		}
-		downstream := pipeline.Downstream
-		if downstream == nil {
-			downstream = []Downstream{}
+		var pipeDetail *PipelineDetail
+		if ci.Pipeline != nil {
+			p := *ci.Pipeline
+			if p.Downstream == nil {
+				p.Downstream = []Downstream{}
+			}
+			pipeDetail = &p
 		}
-		changes = append(changes, PipelineFinishedChange{
-			Kind:       "pipeline_finished",
-			Status:     FinalStatus(pipeline.Status),
-			FailedJobs: failedJobs,
-			Downstream: downstream,
+		var checksDetail *ChecksDetail
+		if ci.Checks != nil {
+			c := *ci.Checks
+			checksDetail = &c
+		}
+		changes = append(changes, CIFinishedChange{
+			Kind:     "ci_finished",
+			Status:   FinalStatus(ci.Status),
+			Failed:   failed,
+			Pipeline: pipeDetail,
+			Checks:   checksDetail,
 		})
 	}
 
@@ -100,6 +112,15 @@ func DetectChanges(baseline Baseline, mr MrSnapshot) ([]Change, Baseline) {
 		changes = append(changes, CommentsChange{
 			Kind:     "comments",
 			Comments: comments,
+		})
+	}
+
+	// Only wake on changes_requested_by transitions; approved_by changes without a verdict flip stay silent.
+	prevReq := sortedUnique(baseline.ChangesRequestedBy)
+	if !slices.Equal(current.ChangesRequestedBy, prevReq) {
+		changes = append(changes, ChangesRequestedChange{
+			Kind: "changes_requested",
+			By:   current.ChangesRequestedBy,
 		})
 	}
 
@@ -124,7 +145,7 @@ func DetectChanges(baseline Baseline, mr MrSnapshot) ([]Change, Baseline) {
 		})
 	}
 
-	// Not kept in the baseline: a watch on an ended merge request returns at once instead of
+	// Not kept in the baseline: a watch on an ended merge/pull request returns at once instead of
 	// waiting for news that cannot come.
 	if mr.State == StateMerged || mr.State == StateClosed {
 		changes = append(changes, EndedChange{
@@ -134,12 +155,12 @@ func DetectChanges(baseline Baseline, mr MrSnapshot) ([]Change, Baseline) {
 	}
 
 	fillsTime := reported != nil && reported.FinishedAt == nil &&
-		current.Pipeline != nil && current.Pipeline.FinishedAt != nil
-	nextPipeline := reported
-	if pipelineFinished || fillsTime {
-		nextPipeline = current.Pipeline
+		current.CI != nil && current.CI.FinishedAt != nil
+	nextCI := reported
+	if ciFinished || fillsTime {
+		nextCI = current.CI
 	}
-	current.Pipeline = nextPipeline
+	current.CI = nextCI
 	return changes, current
 }
 
@@ -192,15 +213,35 @@ func advanceNotesThrough(through *NotesThrough, notes []Note) *NotesThrough {
 	return acc
 }
 
-// A retry of the same pipeline can finish in the same status between two reads; only its finish
-// time tells. Without both times, the same id and status is the same result, and a known time
+// A retry of the same CI run can finish in the same status between two reads; only its finish
+// time tells. Without both times, the same key and status is the same result, and a known time
 // later fills in the missing one so the next retry is news.
-func isNewFinish(reported *BaselinePipeline, pipeline *Pipeline) bool {
-	if reported == nil || reported.ID != pipeline.ID || string(reported.Status) != pipeline.Status {
+func isNewFinish(reported *BaselineCI, key string, ci *CI) bool {
+	if reported == nil || reported.Key != key || string(reported.Status) != ci.Status {
 		return true
 	}
-	if reported.FinishedAt == nil || pipeline.FinishedAt == nil {
+	if reported.FinishedAt == nil || ci.FinishedAt == nil {
 		return false
 	}
-	return mustMicros(*pipeline.FinishedAt) > mustMicros(*reported.FinishedAt)
+	return mustMicros(*ci.FinishedAt) > mustMicros(*reported.FinishedAt)
+}
+
+func resolvedCIKey(mr MrSnapshot) string {
+	if mr.CIKey != "" {
+		return mr.CIKey
+	}
+	if mr.CI != nil && mr.CI.Pipeline != nil {
+		return strconv.FormatInt(mr.CI.Pipeline.ID, 10)
+	}
+	return ""
+}
+
+func sortedUnique(in []string) []string {
+	if len(in) == 0 {
+		return []string{}
+	}
+	cp := make([]string, len(in))
+	copy(cp, in)
+	slices.Sort(cp)
+	return slices.Compact(cp)
 }

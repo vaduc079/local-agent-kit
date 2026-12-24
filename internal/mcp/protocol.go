@@ -13,7 +13,7 @@ const (
 	ServerName     = "lak"
 	DefaultVersion = "0.0.0"
 
-	ServerInstructions = "Starts CLI agents (claude, codex, pi, agy) in terminal windows, types into them, and reports their lifecycle: idle, working, done, blocked, error, exited, closed. It keeps no records and never reads their output. To be woken on a change, run `lak agent wait <id> --since <since>` in the background; there is no wait tool. mr_inspect shows a merge request now; `lak mr watch` is CLI only, so run it in the background to be woken when the merge request changes."
+	ServerInstructions = "Starts CLI agents (claude, codex, pi, agy) in terminal windows, types into them, and reports their lifecycle: idle, working, done, blocked, error, exited, closed. It keeps no records and never reads their output. To be woken on a change, run `lak agent wait <id> --since <since>` in the background; there is no wait tool. merge_request_inspect shows a GitLab MR or GitHub PR now; `lak mr watch` is CLI only, so run it in the background to be woken when it changes."
 
 	// JSON-RPC 2.0 error codes.
 	CodeParseError     = -32700

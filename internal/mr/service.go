@@ -2,6 +2,7 @@ package mr
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/vaduc079/local-agent-kit/internal/mr/domain"
@@ -42,43 +43,66 @@ func (s *Service) Inspect(ctx context.Context, ref domain.MrRef) (domain.Inspect
 		return domain.InspectOutput{}, err
 	}
 
-	approvals := snap.Approvals
-	if approvals.ApprovedBy == nil {
-		approvals.ApprovedBy = []string{}
+	reviews := snap.Reviews
+	if reviews.ApprovedBy == nil {
+		reviews.ApprovedBy = []string{}
+	}
+	if len(reviews.ChangesRequestedBy) == 0 {
+		reviews.ChangesRequestedBy = []string{}
+	} else {
+		cp := make([]string, len(reviews.ChangesRequestedBy))
+		copy(cp, reviews.ChangesRequestedBy)
+		slices.Sort(cp)
+		reviews.ChangesRequestedBy = slices.Compact(cp)
 	}
 
-	var pipeline *domain.Pipeline
-	if snap.Pipeline != nil {
-		p := *snap.Pipeline
-		if p.FailedJobs == nil {
-			p.FailedJobs = []domain.Job{}
+	var ci *domain.CI
+	if snap.CI != nil {
+		c := *snap.CI
+		if c.Failed == nil {
+			c.Failed = []domain.FailedCheck{}
 		}
-		if p.Downstream == nil {
-			p.Downstream = []domain.Downstream{}
+		if c.Pipeline != nil {
+			p := *c.Pipeline
+			if p.Downstream == nil {
+				p.Downstream = []domain.Downstream{}
+			}
+			c.Pipeline = &p
 		}
-		pipeline = &p
+		if c.Checks != nil {
+			ch := *c.Checks
+			c.Checks = &ch
+		}
+		ci = &c
 	}
 
 	threads := make([]domain.ThreadSummary, 0, len(snap.UnresolvedThreads))
 	for _, t := range snap.UnresolvedThreads {
 		threads = append(threads, domain.ThreadSummary{
-			Author:  t.Author,
-			ByYou:   t.Author == snap.Username,
-			Path:    t.Path,
-			Snippet: domain.Snippet(t.Body),
-			URL:     t.URL,
+			Author:   t.Author,
+			ByYou:    t.Author == snap.Username,
+			Path:     t.Path,
+			Line:     t.Line,
+			Outdated: t.Outdated,
+			Snippet:  domain.Snippet(t.Body),
+			URL:      t.URL,
 		})
 	}
 
+	forge := snap.Forge
+	if forge == "" {
+		forge = ref.Forge
+	}
 	ended := snap.State == domain.StateMerged || snap.State == domain.StateClosed
 	return domain.InspectOutput{
+		Forge:             forge,
 		URL:               ref.URL,
 		State:             snap.State,
 		Draft:             snap.Draft,
 		Head:              snap.Head,
 		Merge:             domain.Decide(*snap),
-		Pipeline:          pipeline,
-		Approvals:         approvals,
+		CI:                ci,
+		Reviews:           reviews,
 		UnresolvedThreads: threads,
 		Since:             since,
 		Hints:             domain.RenderHints(domain.InspectSteps(ref.URL, since, ended)),

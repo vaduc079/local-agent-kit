@@ -112,7 +112,7 @@ func (a *App) Run(ctx context.Context, args []string) int {
 		return 0
 	case "agent":
 		return a.runAgent(ctx, args[1:])
-	case "mr", "merge-request":
+	case "mr", "merge-request", "pr", "pull-request":
 		return a.runMR(ctx, args[1:])
 	case "mcp":
 		return a.runMCP(ctx, args[1:])
@@ -139,7 +139,7 @@ func (a *App) writeRootHelp() {
 	b.WriteString("  lak <command> [arguments]\n\n")
 	b.WriteString("Commands:\n")
 	b.WriteString("  agent          Start, message, wait on, inspect and close CLI agents.\n")
-	b.WriteString("  mr             Inspect and watch GitLab merge requests. (alias: merge-request)\n")
+	b.WriteString("  mr             Inspect and watch GitLab MRs and GitHub PRs. (aliases: merge-request, pr, pull-request)\n")
 	b.WriteString("  mcp            Serve tools over MCP on stdio.\n")
 
 	if exts := a.extDiscover(); len(exts) > 0 {

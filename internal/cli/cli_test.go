@@ -369,12 +369,13 @@ func TestAgentWaitTimeoutStdoutExit3(t *testing.T) {
 
 func TestMRCommandsAliasAndWatchTimeoutExit3(t *testing.T) {
 	snap := &mrdomain.MrSnapshot{
+		Forge:               mrdomain.ForgeGitLab,
 		Username:            "alice",
-		State:               mrdomain.StateOpened,
+		State:               mrdomain.StateOpen,
 		Head:                "sha1",
 		DetailedMergeStatus: "mergeable",
-		ProjectHasPipelines: false,
-		Approvals:           mrdomain.Approvals{Approved: true, ApprovedBy: []string{"bob"}},
+		ProjectHasCI:        false,
+		Reviews:             mrdomain.Reviews{Approved: true, ApprovedBy: []string{"bob"}, ChangesRequestedBy: []string{}},
 	}
 
 	t.Run("merge-request alias inspect works without REX_BLOCK", func(t *testing.T) {
@@ -388,6 +389,22 @@ func TestMRCommandsAliasAndWatchTimeoutExit3(t *testing.T) {
 		out := decodeJSON(t, h.stdout.String())
 		if out["head"] != "sha1" {
 			t.Fatalf("out = %v", out)
+		}
+	})
+
+	t.Run("pr and pull-request aliases inspect GitHub PR without REX_BLOCK", func(t *testing.T) {
+		for _, alias := range []string{"mr", "pr", "pull-request"} {
+			h := newTestApp(map[string]string{}, nil, nil, &fakeForge{snap: snap})
+			code := h.app.Run(context.Background(), []string{
+				alias, "inspect", "https://github.com/octocat/hello-world/pull/42",
+			})
+			if code != 0 || h.stderr.Len() != 0 {
+				t.Fatalf("alias=%s code=%d stderr=%q", alias, code, h.stderr.String())
+			}
+			out := decodeJSON(t, h.stdout.String())
+			if out["head"] != "sha1" || out["url"] != "https://github.com/octocat/hello-world/pull/42" {
+				t.Fatalf("alias=%s out = %v", alias, out)
+			}
 		}
 	})
 
